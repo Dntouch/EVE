@@ -66,9 +66,11 @@ struct C1Outputs {
     std::ofstream k1;
     std::ofstream k2;
     std::ofstream k2_summary;
+    std::ofstream checkpoint_perturbations;
 
     C1Outputs(const std::filesystem::path& output,
-              const std::filesystem::path& additional)
+              const std::filesystem::path& additional,
+              const bool checkpoint_probe = false)
         : reconstruction(output / "historical-case-reconstruction.csv"),
           eligibility(output / "eligibility-modulation-analysis.csv"),
           prospective(output / "prospective-connections.csv"),
@@ -83,6 +85,16 @@ struct C1Outputs {
           k1(additional / "k1-partial-attenuation.csv"),
           k2(additional / "k2-alternative-path-timeline.csv"),
           k2_summary(additional / "k2-transition-summary.csv") {
+        if (checkpoint_probe) {
+            checkpoint_perturbations.open(additional / "c2-matched-checkpoints.csv");
+            if (!checkpoint_perturbations)
+                throw std::runtime_error("could not write C.2 checkpoint table");
+            checkpoint_perturbations << "population,phase,task,assignment,neurons,seed,original_synapse,"
+                "trajectory,experience,candidate,candidate_kind,weight,eligible,world,"
+                "direct_before,direct_after,action,correct,receiver_active,"
+                "active_functional_alternatives,isolated_alternatives_before,"
+                "isolated_alternatives_after,isolated_alternative_set_changed,sham_trace_equal,valid\n";
+        }
         reconstruction << "population,phase,task,assignment,neurons,seed,selected_synapse,"
             "episode,event,weight_before,weight_after,sender,receiver,effect,"
             "receiver_membrane,receiver_refractory,active_selected,response,correct,"
@@ -977,6 +989,92 @@ bool write_k2_checkpoint(
     return any_substitution;
 }
 
+// Derived diagnostic copies only. Never change the continuing C.1 worlds.
+void write_c2_matched_checkpoint(
+    C1Outputs& outputs, const std::string& population, const char* phase,
+    const std::string& task, const bool inverse, const std::uint32_t neurons,
+    const std::uint64_t seed, const eve::SynapseId original,
+    const char* trajectory, const std::uint32_t experience,
+    const eve::bios::Runtime& source, const B511Circuit& circuit) {
+    auto& out = outputs.checkpoint_perturbations;
+    if (!out.is_open()) return;
+    auto baseline = source;
+    baseline.set_structural_growth_enabled(false);
+    baseline.set_autonomous_exploration_enabled(false);
+    auto candidates = alternative_inputs(baseline, original);
+    candidates.insert(candidates.begin(), original);
+    for (const auto candidate : candidates) {
+        const auto edge = baseline.network().synapse(candidate);
+        const bool direct = edge.weight == 2 &&
+            edge.effect == eve::SynapticEffect::excitatory &&
+            c1_selected_direct_function(baseline, candidate);
+        const auto prefix = [&] {
+            out << population << ',' << phase << ',' << task << ','
+                << b511_assignment(inverse) << ',' << neurons << ',' << seed << ','
+                << original << ',' << trajectory << ',' << experience << ','
+                << candidate << ',' << (candidate == original ? "original" : "other_input")
+                << ',' << edge.weight << ',' << direct << ',';
+        };
+        if (!direct) {
+            prefix();
+            out << "ineligible,,,,,,,,,,,\n";
+            continue;
+        }
+        const auto functional_inputs = [candidate](const eve::bios::Runtime& copy) {
+            std::set<eve::SynapseId> found;
+            for (const auto other : alternative_inputs(copy, candidate))
+                if (isolated_input_activates_target(copy, candidate, other))
+                    found.insert(other);
+            return found;
+        };
+        const auto before = functional_inputs(baseline);
+        std::string reference_trace;
+        std::uint64_t reference_after = 0;
+        const auto original_fingerprint = baseline.state_fingerprint();
+        const auto trial = c1_task_for_episode(task, 16 + experience);
+        // Keep the alternate set fixed from the untreated snapshot.
+        const int worlds = experience == 128 && !before.empty() ? 6 : 4;
+        for (int world = 0; world < worlds; ++world) {
+            auto copy = baseline;
+            if (copy.state_fingerprint() != original_fingerprint)
+                throw std::runtime_error("non-identical checkpoint copy");
+            if (world == 1) copy.set_experimental_synapse_weight(candidate, 2);
+            if (world == 2 || world == 5) copy.set_experimental_synapse_weight(candidate, 1);
+            if (world == 3) copy.set_experimental_synapse_weight(candidate, 0);
+            if (world >= 4)
+                for (const auto id : before) copy.set_experimental_synapse_weight(id, 0);
+            if (world == 1 && copy.state_fingerprint() != original_fingerprint)
+                throw std::runtime_error("sham altered the checkpoint state");
+            const bool after_direct = c1_selected_direct_function(copy, candidate);
+            const auto after = functional_inputs(copy);
+            const bool valid = copy.network().validate();
+            std::ostringstream trace;
+            copy.set_trace_stream(&trace);
+            const auto row = b511_episode(copy, circuit, b511_pattern(trial, false, inverse),
+                static_cast<std::uint8_t>((seed + 16 + experience) & 1U), false);
+            copy.set_trace_stream(nullptr);
+            if (world == 0) {
+                reference_trace = trace.str();
+                reference_after = copy.state_fingerprint();
+            }
+            if (world == 1 && (reference_trace.empty() || trace.str() != reference_trace
+                    || copy.state_fingerprint() != reference_after))
+                throw std::runtime_error("non-identical matched checkpoint sham");
+            if (!valid || !copy.network().validate())
+                throw std::runtime_error("invalid matched checkpoint");
+            std::size_t active = 0;
+            for (const auto id : after) active += row.active_synapses.count(id);
+            prefix();
+            out << std::array<const char*, 6>{"baseline","sham_2","attenuate_1","ablate_0",
+                           "alternatives_0","attenuate_1_alternatives_0"}[static_cast<std::size_t>(world)]
+                << ',' << direct << ',' << after_direct << ',' << action_name(row)
+                << ',' << row.correct << ',' << row.active_neurons.count(edge.receiver)
+                << ',' << active << ',' << before.size() << ',' << after.size()
+                << ',' << (before != after) << ',' << (world < 2) << ',' << valid << '\n';
+        }
+    }
+}
+
 struct LongTermResult {
     bool retained_after_one{};
     bool reemerged{};
@@ -1074,6 +1172,8 @@ LongTermResult run_long_term(
     const bool substitution_precritical = write_k2_checkpoint(
         outputs, population, phase, task, inverse, neurons, seed, selected,
         natural, circuit, 0, "pre_critical", k2_histories, false);
+    write_c2_matched_checkpoint(outputs, population, phase, task, inverse, neurons,
+        seed, selected, "W0", 0, natural, circuit);
     for (std::uint32_t experience = 1; experience <= 256; ++experience) {
         const auto selected_task = c1_task_for_episode(task, 15 + experience);
         const auto natural_row = b511_episode(
@@ -1111,6 +1211,12 @@ LongTermResult run_long_term(
                 outputs, population, phase, task, inverse, neurons, seed,
                 selected, natural, circuit, experience, reason, k2_histories,
                 substitution_precritical));
+        }
+        if (experience == 1 || experience == 32 || experience == 128 || experience == 256) {
+            write_c2_matched_checkpoint(outputs, population, phase, task, inverse, neurons,
+                seed, selected, "W0", experience, natural, circuit);
+            write_c2_matched_checkpoint(outputs, population, phase, task, inverse, neurons,
+                seed, selected, "W1", experience, omitted, circuit);
         }
         if (experience == kC1Horizons[checkpoint + 1]) {
             ++checkpoint;
@@ -1452,7 +1558,20 @@ int main(int argc, char** argv) {
     std::filesystem::create_directories(output);
     const auto additional = output / "additional-probes";
     std::filesystem::create_directories(additional);
-    C1Outputs outputs(output, additional);
+    const bool checkpoint_probe = argc > 7 && std::string(argv[7]) == "matched-checkpoints";
+    C1Outputs outputs(output, additional, checkpoint_probe);
+    std::set<std::uint64_t> replay_seeds;
+    if (argc > 8) {
+        if (!checkpoint_probe)
+            throw std::invalid_argument("seed replay is limited to the checkpoint probe");
+        std::ifstream manifest(argv[8]);
+        std::uint64_t seed = 0;
+        while (manifest >> seed) replay_seeds.insert(seed);
+        if (!manifest.eof() || replay_seeds.empty())
+            throw std::invalid_argument("invalid checkpoint seed manifest");
+    }
+    std::set<std::uint64_t> seen_replay_seeds;
+
 
     std::ofstream protocol(output / "preregistered-protocol.csv");
     protocol << "field,value\n"
@@ -1487,6 +1606,8 @@ int main(int argc, char** argv) {
     std::uint64_t historical_reproduced = 0;
     if (include_historical) {
         for (const auto& item : kHistoricalCases) {
+            if (!replay_seeds.empty() && !replay_seeds.count(item.seed)) continue;
+            if (!replay_seeds.empty()) seen_replay_seeds.insert(item.seed);
             const auto summary = run_c1_trial(
                 outputs, "historical", item.phase, item.task, item.inverse,
                 item.neurons, item.seed, item.synapse);
@@ -1507,6 +1628,8 @@ int main(int argc, char** argv) {
                         const auto seed = phase_row.second +
                             task_index * 10000ULL + inverse * 5000ULL +
                             neurons * 10ULL + sample;
+                        if (!replay_seeds.empty() && !replay_seeds.count(seed)) continue;
+                        if (!replay_seeds.empty()) seen_replay_seeds.insert(seed);
                         const auto summary = run_c1_trial(
                             outputs, "prospective", phase_row.first,
                             kTasks[task_index], inverse, neurons, seed,
@@ -1521,6 +1644,8 @@ int main(int argc, char** argv) {
         }
     }
 
+    if (seen_replay_seeds != replay_seeds)
+        throw std::runtime_error("requested checkpoint seed was outside the selected replay shard");
     write_bootstrap(output, groups);
     write_persistence(output);
 
@@ -1571,9 +1696,14 @@ int main(int argc, char** argv) {
     rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
     std::ofstream resources(output / "resources.csv");
-    const std::uint32_t phase_count = phase_filter == "both" ? 2U : 1U;
-    const auto prospective_trials = phase_count * 2ULL * kSizes.size() *
-        samples * (task_end - task_begin);
+    std::size_t prospective_trials = 0;
+    for (const auto& [group, rows] : groups)
+        if (group.rfind("historical:", 0) != 0) prospective_trials += rows.size();
+    const auto historical_expected = !include_historical ? 0U :
+        static_cast<unsigned>(std::count_if(kHistoricalCases.begin(), kHistoricalCases.end(),
+            [&replay_seeds](const auto& row) {
+                return replay_seeds.empty() || replay_seeds.count(row.seed) != 0;
+            }));
     resources << "metric,value\nwall_seconds," << std::setprecision(10) << wall
         << "\npeak_rss_kib," << usage.ru_maxrss
         << "\nprospective_trials," << prospective_trials
@@ -1600,12 +1730,12 @@ int main(int argc, char** argv) {
         "S4_d16,no,disabled,experimental_variant_unchanged\n";
 
     std::cout << "C.1 complete historical=" << historical_reproduced
-              << "/19 prospective_trials="
+              << "/" << historical_expected << " prospective_trials="
               << prospective_trials
               << " grown=" << prospective_grown
               << " functional=" << prospective_functional
               << " retained=" << prospective_retained
               << " reemerged=" << prospective_reemerged << '\n';
-    return !include_historical || historical_reproduced == 19 ? 0 : 1;
+    return historical_reproduced == historical_expected ? 0 : 1;
 }
 #endif

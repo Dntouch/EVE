@@ -71,9 +71,17 @@ def check(root, replay=None):
     if replay:
         sample = {key(r) for r in rows(replay, "long-term-assessment.csv")}
         assert sample and sample <= keys
+        def per_case(records):
+            grouped = {}
+            for r in records:
+                if key(r) in sample:
+                    grouped.setdefault(key(r), []).append(r)
+            return grouped
+
+        # The archive combines shards in a different global order. Preserve
+        # row order within each case (including repeated and timed records).
         for name in files:
-            assert [r for r in work[name] if key(r) in sample] == [
-                r for r in rows(replay, name) if key(r) in sample], name
+            assert per_case(work[name]) == per_case(rows(replay, name)), name
         print(f"C.1: {len(sample)} replay cases match all five reference tables")
 
 
