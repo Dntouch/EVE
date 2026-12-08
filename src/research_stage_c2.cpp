@@ -25,6 +25,7 @@ constexpr std::array<std::uint32_t, 4> kC2Horizons{{0, 1, 16, 64}};
 struct C2Episode {
     B511Episode behavior;
     std::vector<eve::bios::ImpulseObservation> action_impulses;
+    std::vector<eve::bios::FireObservation> action_fires;
     std::vector<eve::bios::PlasticityObservation> writes;
 };
 
@@ -32,7 +33,8 @@ C2Episode c2_episode(
     eve::bios::Runtime& runtime, const B511Circuit& circuit,
     const B511Pattern pattern, const std::uint8_t exploration,
     const bool learn,
-    const std::function<void(eve::bios::Runtime&)>& before_feedback = {}) {
+    const std::function<void(eve::bios::Runtime&)>& before_feedback = {},
+    const eve::NeuronId trace_receiver = eve::kInvalidIndex) {
     C2Episode result;
     result.behavior.exploration = exploration;
     const auto before = runtime.metrics();
@@ -40,6 +42,11 @@ C2Episode c2_episode(
     bool action_phase = true;
     runtime.set_fire_observer([&](const eve::bios::FireObservation& event) {
         result.behavior.active_neurons.insert(event.neuron);
+        if (action_phase && trace_receiver != eve::kInvalidIndex &&
+            (event.neuron == trace_receiver || event.neuron == circuit.base.motors[0] ||
+             event.neuron == circuit.base.motors[1])) {
+            result.action_fires.push_back(event);
+        }
         if (event.neuron == circuit.base.motors[0]) {
             if (phase == 0) result.behavior.early_a = true;
             else if (phase == 1) result.behavior.response_a = true;
@@ -194,7 +201,8 @@ struct C2VariantResult {
 C2VariantResult c2_run_variant(
     const eve::bios::Runtime& baseline, const B511Circuit& circuit,
     const B511Pattern pattern, const std::uint8_t exploration,
-    const C2Selection& selection, const C2Variant variant) {
+    const C2Selection& selection, const C2Variant variant,
+    const bool trace = false) {
     C2VariantResult result(baseline);
     result.weight_before =
         result.runtime.network().synapse(selection.candidate).weight;
@@ -222,10 +230,26 @@ C2VariantResult c2_run_variant(
         [&restore](eve::bios::Runtime& active) {
             for (const auto& item : restore)
                 active.set_experimental_synapse_weight(item.first, item.second);
-        });
+        }, trace ? selection.decision.receiver : eve::kInvalidIndex);
     result.weight_after =
         result.runtime.network().synapse(selection.candidate).weight;
     return result;
+}
+
+// Compare simulated timestamps, not shifted event indexes between variants.
+std::vector<std::uint64_t> c2_fire_times(const C2Episode& episode,
+                                         const eve::NeuronId neuron) {
+    std::vector<std::uint64_t> times;
+    for (const auto& event : episode.action_fires)
+        if (event.neuron == neuron) times.push_back(event.simulated_time);
+    return times;
+}
+
+void c2_trace_field(std::ostream& out, const std::vector<std::uint64_t>& times) {
+    for (std::size_t i = 0; i < times.size(); ++i) {
+        if (i) out << ';';
+        out << times[i];
+    }
 }
 
 bool c2_behavior_differs(
@@ -370,6 +394,16 @@ int main(int argc, char** argv) {
         throw std::invalid_argument("invalid C.2 run mode");
     std::filesystem::create_directories(output);
     std::ofstream trial_aborts;
+    std::ofstream action_timing;
+    if (heldout_audit) {
+        action_timing.open(output / "action-timing.csv");
+        if (!action_timing) throw std::runtime_error("cannot open action timing output");
+        action_timing << "phase,task,assignment,seed,candidate,decision_time,"
+                         "earlier_candidate_impulses,"
+                         "w0_receiver,w1_receiver,w2_receiver,"
+                         "w0_motor_a,w1_motor_a,w2_motor_a,"
+                         "w0_motor_b,w1_motor_b,w2_motor_b,behavior_changed\n";
+    }
     if (heldout_audit) {
         trial_aborts.open(output / "trial-aborts.csv");
         trial_aborts << "phase,task,assignment,neurons,seed,stage,reason\n";
@@ -475,7 +509,8 @@ int main(int argc, char** argv) {
                              ++variant) {
                             variants[variant] = c2_run_variant(
                                 baseline, circuit, pattern, exploration, selection,
-                                static_cast<C2Variant>(variant));
+                                static_cast<C2Variant>(variant),
+                                heldout_audit && variant <= 2);
                         }
                         ++group.selected;
                         const auto& edge = baseline.network().synapse(
@@ -514,6 +549,27 @@ int main(int argc, char** argv) {
                         const bool receiver_causal =
                             c2_selected_receiver_active(natural, selection) !=
                             c2_selected_receiver_active(ablated, selection);
+                        if (heldout_audit) {
+                            const auto earlier = std::count_if(
+                                natural.episode.action_impulses.begin(),
+                                natural.episode.action_impulses.end(),
+                                [&selection](const auto& event) {
+                                    return event.synapse == selection.candidate &&
+                                           event.simulated_time < selection.decision.simulated_time;
+                                });
+                            action_timing << phase_name << ',' << task_name << ','
+                                << b511_assignment(inverse) << ',' << seed << ','
+                                << selection.candidate << ',' << selection.decision.simulated_time
+                                << ',' << earlier;
+                            for (const auto neuron : {selection.decision.receiver,
+                                     circuit.base.motors[0], circuit.base.motors[1]}) {
+                                for (const auto* item : {&natural, &ablated, &identity}) {
+                                    action_timing << ',';
+                                    c2_trace_field(action_timing, c2_fire_times(item->episode, neuron));
+                                }
+                            }
+                            action_timing << ',' << behavior_causal << '\n';
+                        }
                         group.local_predictions +=
                             selection.signal.predicted_receiver_flip;
                         group.eligibility_predictions +=

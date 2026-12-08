@@ -1,0 +1,8 @@
+behavior_changed,receiver_trace,motor_time_changed,earlier_candidate_impulse,episode_receiver_changed,count
+0,identical,0,0,0,72
+0,no_receiver_fire,0,0,1,2
+0,same_decision_time_other_changes,0,0,0,1
+1,decision_missing_later_fire,1,0,0,42
+1,identical,1,0,0,23
+1,no_receiver_fire,1,0,1,81
+1,same_decision_time_other_changes,1,0,0,2
