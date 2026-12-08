@@ -252,6 +252,32 @@ void c2_trace_field(std::ostream& out, const std::vector<std::uint64_t>& times) 
     }
 }
 
+constexpr std::array<std::uint64_t, 3> kC2MotorTraceSeeds{{900008, 901008, 901014}};
+
+void c2_write_motor_inputs(
+    std::ostream& out, const std::uint64_t seed,
+    const B511Circuit& circuit, const C2Selection& selection,
+    const std::array<C2VariantResult, 5>& variants) {
+    for (std::size_t world = 0; world < 3; ++world) {
+        for (const auto& event : variants[world].episode.action_impulses) {
+            const char* target =
+                event.receiver == circuit.base.motors[0] ? "motor_a" :
+                event.receiver == circuit.base.motors[1] ? "motor_b" :
+                event.receiver == selection.decision.receiver ? "candidate_receiver" : nullptr;
+            if (target == nullptr) continue;
+            out << seed << ',' << selection.candidate << ",W" << world << ','
+                << target << ',' << event.simulated_time << ',' << event.event_index << ','
+                << event.batch_position << ',' << event.simultaneous_synapses.size() << ','
+                << event.synapse << ',' << event.sender << ',' << event.receiver << ','
+                << event.applied_weight << ',' << effect_name(event.synaptic_effect)
+                << ',' << event.net_input << ',' << event.membrane_before << ','
+                << event.membrane_at_decision << ',' << event.firing_threshold
+                << ',' << event.decision_margin << ',' << event.refractory_at_decision
+                << ',' << event.receiver_fired << '\n';
+        }
+    }
+}
+
 bool c2_behavior_differs(
     const B511Episode& natural, const B511Episode& intervention) {
     return natural.early_a != intervention.early_a ||
@@ -395,7 +421,13 @@ int main(int argc, char** argv) {
     std::filesystem::create_directories(output);
     std::ofstream trial_aborts;
     std::ofstream action_timing;
+    std::ofstream motor_inputs;
     if (heldout_audit) {
+        motor_inputs.open(output / "motor-inputs.csv");
+        if (!motor_inputs) throw std::runtime_error("cannot open motor input output");
+        motor_inputs << "seed,candidate,world,target,time,event_index,batch_position,"
+                        "batch_size,synapse,sender,receiver,applied_weight,effect,net_input,"
+                        "membrane_before,membrane_at_decision,threshold,margin,refractory,fired\n";
         action_timing.open(output / "action-timing.csv");
         if (!action_timing) throw std::runtime_error("cannot open action timing output");
         action_timing << "phase,task,assignment,seed,candidate,decision_time,"
@@ -550,6 +582,12 @@ int main(int argc, char** argv) {
                             c2_selected_receiver_active(natural, selection) !=
                             c2_selected_receiver_active(ablated, selection);
                         if (heldout_audit) {
+                            if (std::find(kC2MotorTraceSeeds.begin(),
+                                          kC2MotorTraceSeeds.end(), seed) !=
+                                kC2MotorTraceSeeds.end()) {
+                                c2_write_motor_inputs(motor_inputs, seed, circuit,
+                                                      selection, variants);
+                            }
                             const auto earlier = std::count_if(
                                 natural.episode.action_impulses.begin(),
                                 natural.episode.action_impulses.end(),
