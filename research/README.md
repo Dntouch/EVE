@@ -73,6 +73,33 @@ unter `research/results/c1/method-correction/additional-probes`. K1 trennt
 Gewicht 2, 1 und 0; K2 verfolgt alternative Pfade mit K2.0–K2.4 über feste
 Horizonte sowie sämtliche Verlust- und Wiederkehrereignisse.
 
+## Forschungsphase C.2 – lokale Handlungsbeiträge
+
+Der vollständige Lauf führt zuerst den unabhängigen strukturellen
+Sicherheits-Preflight und 839 Kerntests aus. Danach werden Discovery und
+Bestätigung vollständig zweimal ausgeführt und alle zustandsabhängigen
+Ergebnisdateien bytegleich verglichen:
+
+```sh
+scripts/run-research-stage-c2.sh
+```
+
+`candidate-events.csv` enthält die ausschließlich lokal ausgewählten
+Kandidaten und ihre kontrafaktische Entscheidungsmarge.
+`causal-interventions.csv` trennt natürliche Erfahrung,
+Vor-Handlungsablation, Identitätskopie, kombinierte lokale Ablation und
+Kandidaten-Schreib-Gate. `predictive-comparison.csv` vergleicht zeitliche
+Eligibility mit dem neuen lokalen Signal gegen Empfänger- und
+Verhaltenskausalität. `retrieval-interventions.csv` prüft A und B getrennt;
+`longitudinal-endpoints.csv` verfolgt W0, W1 und W4 bis zu 64 weitere
+Erfahrungen.
+
+Technische Ereignislimit-Abbrüche werden in `longitudinal-aborts.csv`
+ausgewiesen und nicht durch veränderte Ressourcenlimits verdeckt.
+`determinism.csv`, `persistence.csv`, `regression-tests.csv`,
+`structural-safety-preflight.csv` und `success-criteria.csv` dokumentieren die
+methodischen Gates. C.2 aktiviert keine neue Produktionsregel.
+
 ## Experiment 002 – neuronale Selbstregulation
 
 Build, Tests und vollständige 512er-Matrix:

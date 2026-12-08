@@ -1,0 +1,9 @@
+group,trials,selected,identity_passed,eligibility_predictions,local_predictions,behavior_causal,eligibility_true_positive,local_true_positive,isolated_candidate_writes,valid,longitudinal_aborts
+confirmation:A:inverse,8,3,3,3,3,1,1,1,1,3,1
+confirmation:A:normal,8,4,4,4,4,2,2,2,3,4,0
+confirmation:B:inverse,8,3,3,3,3,3,3,3,3,3,0
+confirmation:B:normal,8,3,3,3,3,2,2,2,3,3,0
+discovery:A:inverse,8,4,4,4,4,1,1,1,3,4,0
+discovery:A:normal,8,4,4,4,4,1,1,1,4,4,0
+discovery:B:inverse,8,1,1,1,1,1,1,1,1,1,0
+discovery:B:normal,8,2,2,2,2,2,2,2,1,2,0

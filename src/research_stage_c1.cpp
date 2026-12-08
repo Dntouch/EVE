@@ -1428,6 +1428,7 @@ void write_persistence(const std::filesystem::path& output) {
 
 }  // namespace
 
+#ifndef EVE_RESEARCH_STAGE_C1_EMBEDDED
 int main(int argc, char** argv) {
     const auto started = std::chrono::steady_clock::now();
     const std::filesystem::path output = argc > 1
@@ -1607,3 +1608,4 @@ int main(int argc, char** argv) {
               << " reemerged=" << prospective_reemerged << '\n';
     return !include_historical || historical_reproduced == 19 ? 0 : 1;
 }
+#endif

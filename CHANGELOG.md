@@ -8,6 +8,14 @@ Software-Release existiert, werden Änderungen unter „Unveröffentlicht“ gef
 
 ### Hinzugefügt
 
+- Forschungsphase C.2 mit lokalem kontrafaktischem Beitragssignal,
+  prospektiver Kandidatenauswahl, Vor-Handlungs-, Schreib- und
+  Abrufinterventionen sowie Langzeitendpunkten bis 64 Erfahrungen.
+- Reproduzierbarer C.2-Doppellauf mit unabhängigem strukturellem
+  Sicherheits-Preflight, 64 Ausgangsversuchen, 24 ausgewählten Kandidaten und
+  expliziter Erfassung technischer Langzeitabbrüche.
+- Fünf zusätzliche C.2-Prüfungen; insgesamt 839/839 bestandene Kerntests.
+
 - Initiale Projekt- und Git-Struktur.
 - Vollständiges EVE-Konzept mit Stand vom 15. November 2026.
 - Übergeordnetes Stammhirnkonzept zur angeborenen Lernfähigkeit durch

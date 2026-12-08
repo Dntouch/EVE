@@ -1,0 +1,9 @@
+dimension,criterion,passed,evidence
+A,structural_safety_external_gate,1,structural-safety-preflight.csv
+B,prospective_local_candidates,1,candidate-events.csv
+B,pre_action_write_and_retrieval_interventions,1,causal-interventions.csv
+B,identity_controls,1,causal-interventions.csv
+C,eligibility_vs_local_prediction_compared,1,predictive-comparison.csv
+D,longitudinal_horizons_0_1_16_64,1,longitudinal-endpoints.csv
+D,longitudinal_technical_aborts_recorded,1,longitudinal-aborts.csv
+D,no_unvalidated_production_rule_released,1,preregistered-protocol.csv

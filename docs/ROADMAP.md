@@ -234,6 +234,17 @@ Schritt 256 jedoch inaktiv. Die Langzeitwirkung bleibt gemischt. C.2 kann
 daher lokale Handlungsbeiträge und verteilte Pfade untersuchen; eine
 Erhaltungsregel für einzelne Synapsen wird nicht freigegeben.
 
+C.2 implementiert diese Diagnose ohne neue Produktionssemantik. 24 Kandidaten
+werden am lokalen Feuerentscheid prospektiv ausgewählt und in identischen
+Vor-Handlungs-, Schreib- und Abrufkopien geprüft. 13 vollständige
+Vor-Handlungsablationen verändern das Verhalten. Die lokale
+kontrafaktische Marge und zeitliche Eligibility sagen in dieser Population
+jedoch beide alle 24 Kandidaten positiv voraus und unterscheiden die elf
+nicht verhaltenskausalen Fälle nicht. Unmittelbarer Ereignisbeitrag,
+Handlungskausalität und langfristiges Repertoire bleiben getrennte Größen.
+Eine weitere Forschungsstufe benötigt deshalb eine neue Entscheidungsvorlage;
+eine C.2-basierte Lernregel wird nicht freigegeben.
+
 ## Erfolgskriterien aus dem Konzept
 
 Ein geeigneter kontrollierter Test folgt der dort beschriebenen Abfolge:

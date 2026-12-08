@@ -15,13 +15,12 @@ reproduzierbaren Versuchsreihen.
 
 ## Projektstatus
 
-**Stand:** 21. November 2026
+**Stand:** 8. Dezember 2026
 
-**Jüngste abgeschlossene Forschungsstufe:** C.1 – neuronale Reorganisation
-und natürliche Plastizität
+**Jüngste abgeschlossene Forschungsstufe:** C.2 – lokale Handlungsbeiträge
+und verteilte Pfadentwicklung
 
-**Nächster möglicher Forschungsschwerpunkt:** C.2 – lokale
-Handlungsbeiträge und verteilte Pfadentwicklung
+**Nächster Forschungsschwerpunkt:** erst nach neuer Entscheidungsvorlage
 
 C.0 schließt die Schutzlücke aus B.5.13: semantische Rollen schützen
 Sensorik, Motorik, Bewertung und Stammhirn vor Growth, während freie Neuronen
@@ -44,6 +43,14 @@ falsche Doppelantwort nicht. Nach 256 Erfahrungen ist kein ausgewählter Pfad
 direkt funktional; alternative Eingänge sind in allen Fällen vorhanden. Die
 Langzeitwirkung ist gemischt, weshalb keine Erhaltungsregel freigegeben wird.
 
+C.2 ergänzt eine ausschließlich lokale kontrafaktische Beitragsdiagnose und
+prüft sie in Vor-Handlungs-, Schreib- und Abrufkopien. Von 64
+Ausgangsversuchen liefern 24 einen prospektiv auswählbaren Kandidaten; 13
+Kandidaten verändern bei vollständiger Vor-Handlungsablation das Verhalten.
+Das neue lokale Signal und zeitliche Eligibility sagen in dieser Population
+jedoch beide alle 24 Kandidaten positiv voraus. Es entsteht damit noch kein
+besserer lokaler Selektor und keine neue Lernregel.
+
 | C.0-Befund | Ergebnis |
 |---|---:|
 | zentrale Discovery-/Bestätigungsläufe | 12.800 |
@@ -59,7 +66,7 @@ Langzeitwirkung ist gemischt, weshalb keine Erhaltungsregel freigegeben wird.
 | nach unveränderter W0-Folgeerfahrung erhalten | 0/19 |
 | isoliert kausale funktionsmindernde Schreibungen | 19/48 |
 | Lernvorteil K3 gegenüber K0 im untersuchten Vergleich | keiner |
-| Regressionstests | 834/834 |
+| aktuelle Regressionstests | 839/839 |
 
 | C.1-Befund | Ergebnis |
 |---|---:|
@@ -73,6 +80,18 @@ Langzeitwirkung ist gemischt, weshalb keine Erhaltungsregel freigegeben wird.
 | zwischenzeitliche direkte Wiederkehr | 38/38 |
 | fähigkeitsrelevante Alternativen schon vor Verlust | 38/38 |
 | direkte Funktion bei Erfahrung 256 | 0/38 |
+| neue Produktions-Lernregel | keine |
+
+| C.2-Befund | Ergebnis |
+|---|---:|
+| Ausgangsversuche | 64 |
+| prospektiv ausgewählte lokale Kandidaten | 24 |
+| verhaltenskausale Vor-Handlungsablationen | 13/24 |
+| Empfängeraktivität kausal verändert | 8/24 |
+| Eligibility-positive / lokal positiv vorhergesagte Kandidaten | 24/24 · 24/24 |
+| isolierte Kandidatenschreibungen | 19/24 |
+| exakte Identitätskontrollen | 24/24 |
+| dokumentierte technische Langzeitabbrüche | 1 |
 | neue Produktions-Lernregel | keine |
 
 Vollständige Rekrutierbarkeit und tatsächliche funktionale Nutzung werden
@@ -96,6 +115,10 @@ kompensieren.
 - [Forschungsbericht C.1](docs/experimente/040-forschungsbericht-forschungsphase-c1.md)
 - [Technische Kausalanalyse C.1](docs/experimente/040-technische-kausalanalyse-c1.md)
 - [Architekturentscheidung 0038](docs/entscheidungen/0038-c1-reorganisation-ohne-gewichtsschutz.md)
+- [Entwicklungsauftrag C.2](docs/experimente/041-entwicklungsauftrag-forschungsphase-c2.md)
+- [Präregistrierter Versuchsplan C.2](docs/experimente/041-praeregistrierter-versuchsplan-c2.md)
+- [Forschungsbericht C.2](docs/experimente/041-forschungsbericht-forschungsphase-c2.md)
+- [Architekturentscheidung 0039](docs/entscheidungen/0039-c2-lokaler-beitrag-bleibt-diagnostik.md)
 
 EVE ist weder eine fertige allgemeine Intelligenz noch ein Nachweis von
 Bewusstsein oder bereits entstandener eigenständiger Intelligenz. Der Prototyp
@@ -118,7 +141,8 @@ prüfen und auch negative Ergebnisse nachvollziehbar festzuhalten.
 - lokale, budgetierte und persistierbare autonome interne Exploration,
 - versionierte Speicherung und Wiederherstellung vollständiger Zustände,
 - Diagnostik, Ereignisprotokolle und Zustandsfingerabdrücke,
-- 832 automatisierte Kerntests und reproduzierbare Forschungsrunner.
+- lokale kontrafaktische Beitragsdiagnostik auf Forschungszustandskopien,
+- 839 automatisierte Kerntests und reproduzierbare Forschungsrunner.
 
 Die Forschungsvarianten aktivieren bewusst nur ausgewählte Mechanismen. Lernen,
 inhibitorische Plastizität, Wachstum und S4 sind keine pauschal eingeschalteten
@@ -185,7 +209,7 @@ nicht der dauerhaft robuste Erhalt mehrerer konkurrierender Beziehungen.
 | B.5.13 | vollständige neuronale Rekrutierbarkeit, Growth und interne Exploration | technisch bestätigt; schutzbereinigter Lernvorteil nicht bestätigt, Growth-Schutz offen |
 | C.0 | geschützte autonome neuronale Selbstorganisation | Schutz, autonome Struktur und 19 natürliche S3-Pfade bestätigt; W0-Fortsetzung 0/19, kein Vorteil im untersuchten K3/K0-Vergleich |
 | C.1 | natürliche Reorganisation und Schicksal neuer Pfade | K1/K2 ergänzt: 2→1 neutral, Alternativen vorbestehend, zeitweilige Wiederkehr; langfristig gemischt; keine neue Regel |
-| C.2 | lokale Handlungsbeiträge und verteilte Pfade | als mögliche Diagnosephase vorbereitet |
+| C.2 | lokale Handlungsbeiträge und verteilte Pfade | 24 Kandidaten kausal geprüft; neues Signal trennt Eligibility noch nicht; keine neue Regel |
 
 Alle Aufträge, Methoden, Ergebnisse und Schlussfolgerungen stehen im
 [Experimentverzeichnis](docs/experimente/README.md). Maschinenlesbare
@@ -228,19 +252,19 @@ ctest --test-dir _build/cmake --output-on-failure
 
 ## Jüngste Forschung reproduzieren
 
-Der C.0-Runner baut die benötigten Programme, führt alle Kerntests aus und
-erzeugt Schutz-, Autonomie-, Growth-, Stufen-, Kausal-, Größen- und
-Kontrollmatrizen neu:
+Der C.2-Runner baut die benötigten Programme, führt zuerst das unabhängige
+Integritätsgate und alle Kerntests aus und erzeugt anschließend zwei
+deterministische Beitrags-, Kausal-, Abruf- und Langzeitläufe:
 
 ```sh
-./scripts/run-research-stage-c0.sh
+./scripts/run-research-stage-c2.sh
 ```
 
-Der Lauf verarbeitet 64 Seeds je Familie und Zuordnung in getrennten
-Discovery-/Bestätigungsbereichen. Große Tabellen werden deterministisch als
-gzip-Dateien gespeichert. Laufzeit und Speicherwerte sind maschinenabhängig;
-Ereignisfolgen, neuronale Zustände und Fingerabdrücke sind bei identischem
-Build, Seed und Eingabestrom deterministisch.
+Discovery und Bestätigung verwenden verschiedene Netzgrößen und Seedbereiche.
+Laufzeitwerte sind maschinenabhängig; alle zustandsabhängigen Ergebnisdateien
+werden bytegleich wiederholt. Ein erreichtes Ereignislimit wird als
+technischer Abbruch dokumentiert und nicht durch einen verdeckten
+Ressourceneingriff umgangen.
 
 Runner älterer Forschungsstufen und die Bedeutung der Ergebnisdateien sind in
 der [Forschungsdaten-Dokumentation](research/README.md) beschrieben.

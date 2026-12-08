@@ -1,0 +1,13 @@
+field,value
+integrity_gate,independent_structural_safety_preflight
+selection,lowest_id_positive_unprotected_candidate_at_first_local_fire_decision
+selection_information,local_receiver_snapshot_only
+excluded_information,task_label;target_action;reward;episode_id
+discovery_network_size,32
+confirmation_network_size,128
+assignments,normal;inverse
+tasks,A;B
+post_selection_structure,growth_and_autonomous_internal_exploration_frozen_symmetrically
+interventions,natural;pre_action;identity;combined;write_gate;retrieval
+longitudinal_horizons,0;1;16;64
+production_learning_rule,none

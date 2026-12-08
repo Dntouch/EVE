@@ -229,3 +229,15 @@ fähigkeitsrelevante Alternativen bereits vor dem Verlust und keinen späteren
 Funktionsübergang. Eine mögliche C.2-Stufe muss lokale Handlungsbeiträge und
 vorbestehende verteilte Unterstützung untersuchen, nicht pauschalen
 Einzelgewichtserhalt.
+
+C.2 prüft diese lokale Beitragsfrage prospektiv. Eine kontrafaktische
+Entscheidungsmarge lässt sich ausschließlich aus dem lokalen
+Feuerentscheid ableiten und in Zustandskopien kausal testen. Von 24
+ausgewählten Kandidaten verändern 13 bei vollständiger Vor-Handlungsablation
+das Verhalten. Das neue Signal und zeitliche Eligibility sagen jedoch beide
+24/24 Kandidaten positiv voraus; die elf übrigen Fälle werden nicht getrennt.
+Frage 2 bleibt deshalb hinsichtlich eines lokalen Selektors offen. Frage 6
+ist methodisch weiter beantwortet, weil Ereignisbeitrag, Handlung und
+verteiltes Repertoire nun getrennt messbar sind. Für Frage 7 bleibt die
+Produktionssperre bestehen; eine nächste Stufe muss eine neue, vorab
+begründete Informationsquelle oder eine breitere Negativpopulation prüfen.

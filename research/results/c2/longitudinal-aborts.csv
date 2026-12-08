@@ -1,0 +1,2 @@
+phase,task,assignment,neurons,seed,candidate,reason,excluded_from_longitudinal_interpretation
+confirmation,A,inverse,128,960007,2,event processing limit reached inside batch,1

@@ -108,6 +108,14 @@ angepasst werden.
 - [Bericht C.0](038-forschungsbericht-forschungsphase-c0.md)
 - [Methodischer Grundsatz zum Schutzvertrag in Phase C](039-methodischer-grundsatz-schutzvertrag-phase-c.md)
 - [Entscheidungsvorlage C.1](038-entscheidungsvorlage-forschungsphase-c1.md)
+- [Auftrag C.1](040-entwicklungsauftrag-forschungsphase-c1.md)
+- [Präregistrierter Versuchsplan C.1](040-praeregistrierter-versuchsplan-c1.md)
+- [Technische Kausalanalyse C.1](040-technische-kausalanalyse-c1.md)
+- [Bericht C.1](040-forschungsbericht-forschungsphase-c1.md)
+- [Entscheidungsvorlage C.2](040-entscheidungsvorlage-forschungsphase-c2.md)
+- [Auftrag C.2](041-entwicklungsauftrag-forschungsphase-c2.md)
+- [Präregistrierter Versuchsplan C.2](041-praeregistrierter-versuchsplan-c2.md)
+- [Bericht C.2](041-forschungsbericht-forschungsphase-c2.md)
 
 Der Bericht trennt technische Gewichtsänderung ausdrücklich vom nicht
 erreichten Nachweis einer Verhaltensverbesserung. B.4.1 validiert Zeit,
@@ -248,3 +256,11 @@ verloren. Genau 19 Abschwächungen der neuen Kante sind dafür isoliert kausal;
 128-Neuronen-K3/K0-Vergleich entsteht kein Vorteil. Schutz, autonome Struktur
 und seltene unmittelbare Funktion sind bestätigt; Erhaltung und ein Beitrag
 zu erlernten Fähigkeiten bleiben offen.
+
+C.1 trennt anschließend die vollständige Ablation von der tatsächlichen
+2→1-Abschwächung und weist fähigkeitsrelevante Alternativen bereits vor dem
+Verlust nach. C.2 prüft daraufhin 24 prospektiv ausgewählte lokale
+Handlungsbeiträge in Vor-Handlungs-, Schreib- und Abrufkopien. 13/24
+Ablationen verändern das Verhalten, aber Eligibility und das neue lokale
+Margensignal sagen beide 24/24 Fälle positiv voraus. Der zusätzliche Wert ist
+damit noch kein besserer Selektor; eine Produktionsregel bleibt gesperrt.

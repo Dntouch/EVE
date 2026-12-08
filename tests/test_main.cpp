@@ -1,5 +1,6 @@
 #include "eve/bios/runtime.hpp"
 #include "eve/research/b511_episode_evaluation.hpp"
+#include "eve/research/c2_local_contribution.hpp"
 #include "eve/brainstem/brainstem.hpp"
 #include "eve/neural/network.hpp"
 #include "eve/types.hpp"
@@ -8394,6 +8395,84 @@ void test_c1_alternative_path_single_and_combined_ablation() {
                   "C.1 K2 diagnostic ablation mutated alternative source weight");
 }
 
+eve::bios::ImpulseObservation c2_observation(
+    const std::vector<eve::SynapseId>& synapses,
+    const std::vector<std::int32_t>& weights,
+    const std::int64_t excitatory, const std::int64_t inhibitory,
+    const std::int64_t margin, const bool fired = true) {
+    eve::bios::ImpulseObservation result;
+    result.receiver = 7;
+    result.simultaneous_synapses = synapses;
+    result.simultaneous_applied_weights = weights;
+    result.excitatory_contribution = excitatory;
+    result.inhibitory_contribution = inhibitory;
+    result.net_input = excitatory - inhibitory;
+    result.decision_margin = margin;
+    result.receiver_fired = fired;
+    result.simultaneous_batch = synapses.size() > 1;
+    return result;
+}
+
+void test_c2_local_necessary_excitation() {
+    const auto row = c2_observation({11}, {2}, 2, 0, 0);
+    const auto result = eve::research::diagnose_c2_local_contribution(row, 11);
+    require(result.available && result.predicted_receiver_flip,
+            "C.2 did not identify locally necessary excitation");
+    require_equal(result.counterfactual_margin_without_candidate, -2LL,
+                  "C.2 counterfactual margin is incorrect");
+    require_equal(result.classification,
+                  eve::research::C2ContributionClass::necessary_excitation,
+                  "C.2 necessary excitation classification is incorrect");
+}
+
+void test_c2_local_redundant_excitation() {
+    const auto row = c2_observation({11, 12}, {1, 3}, 4, 0, 2);
+    const auto result = eve::research::diagnose_c2_local_contribution(row, 11);
+    require(result.available && !result.predicted_receiver_flip,
+            "C.2 redundant excitation was treated as locally necessary");
+    require(result.local_competition && result.competing_inputs == 1,
+            "C.2 local competition inventory is incorrect");
+    require_equal(result.classification,
+                  eve::research::C2ContributionClass::redundant_excitation,
+                  "C.2 redundant excitation classification is incorrect");
+}
+
+void test_c2_local_inhibitory_contribution() {
+    const auto row = c2_observation({11, 12}, {2, -1}, 2, 1, 0);
+    const auto result = eve::research::diagnose_c2_local_contribution(row, 12);
+    require_equal(result.signed_contribution, -1,
+                  "C.2 lost the inhibitory contribution sign");
+    require_equal(result.counterfactual_margin_without_candidate, 1LL,
+                  "C.2 inhibitory counterfactual margin is incorrect");
+    require_equal(result.classification,
+                  eve::research::C2ContributionClass::suppressive_inhibition,
+                  "C.2 inhibitory classification is incorrect");
+}
+
+void test_c2_unavailable_candidate_is_not_inferred() {
+    const auto row = c2_observation({11}, {2}, 2, 0, 0);
+    const auto result = eve::research::diagnose_c2_local_contribution(row, 99);
+    require(!result.available && !result.predicted_receiver_flip,
+            "C.2 inferred a contribution absent from the local snapshot");
+    require_equal(result.classification,
+                  eve::research::C2ContributionClass::unavailable,
+                  "C.2 unavailable contribution classification is incorrect");
+}
+
+void test_c2_diagnosis_is_deterministic_and_neutral() {
+    const auto row = c2_observation({7, 3, 5}, {1, -2, 2}, 3, 2, 0);
+    const auto copy = row;
+    const auto first = eve::research::diagnose_c2_local_contribution(row, 5);
+    const auto second = eve::research::diagnose_c2_local_contribution(row, 5);
+    require(first.available && second.available &&
+                first.classification == second.classification &&
+                first.counterfactual_margin_without_candidate ==
+                    second.counterfactual_margin_without_candidate,
+            "C.2 local diagnosis is not deterministic");
+    require(row == copy,
+            "C.2 local diagnosis changed the observed neural event");
+}
+
 }  // namespace
 
 int main() {
@@ -9130,6 +9209,18 @@ int main() {
     tests.emplace_back(
         "C1 K2 alternative single and combined ablation",
         test_c1_alternative_path_single_and_combined_ablation);
+    tests.emplace_back(
+        "C2 local necessary excitation", test_c2_local_necessary_excitation);
+    tests.emplace_back(
+        "C2 local redundant excitation", test_c2_local_redundant_excitation);
+    tests.emplace_back(
+        "C2 local inhibitory contribution", test_c2_local_inhibitory_contribution);
+    tests.emplace_back(
+        "C2 unavailable candidate is not inferred",
+        test_c2_unavailable_candidate_is_not_inferred);
+    tests.emplace_back(
+        "C2 diagnosis is deterministic and neutral",
+        test_c2_diagnosis_is_deterministic_and_neutral);
 
     std::size_t failures = 0;
     for (const auto& [name, test] : tests) {
