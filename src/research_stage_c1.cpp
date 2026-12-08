@@ -67,6 +67,7 @@ struct C1Outputs {
     std::ofstream k2;
     std::ofstream k2_summary;
     std::ofstream checkpoint_perturbations;
+    std::ofstream checkpoint_motor;
 
     C1Outputs(const std::filesystem::path& output,
               const std::filesystem::path& additional,
@@ -1048,10 +1049,49 @@ void write_c2_matched_checkpoint(
             const bool after_direct = c1_selected_direct_function(copy, candidate);
             const auto after = functional_inputs(copy);
             const bool valid = copy.network().validate();
+            // Nonmonotone cases from 046; fixed before examining traces.
+            constexpr std::array<std::pair<std::uint64_t, eve::SynapseId>, 6> trace_cases{{
+                {120348, 1}, {141334, 1}, {315527, 0}, {545489, 0}, {596313, 0}, {795499, 0}}};
+            const bool capture = outputs.checkpoint_motor.is_open() && experience == 128 &&
+                std::string(trajectory) == "W1" &&
+                std::find(trace_cases.begin(), trace_cases.end(), std::make_pair(seed, candidate))
+                    != trace_cases.end();
+            auto& motor = outputs.checkpoint_motor;
+            const auto time_origin = copy.simulated_time();
+            const auto event_prefix = [&](const char* kind, const std::uint8_t stage,
+                                          const auto& event, const eve::NeuronId neuron) {
+                motor << seed << ',' << candidate << ',' << world << ',' << kind << ','
+                    << static_cast<int>(stage) << ',' << event.simulated_time - time_origin << ','
+                    << event.event_index << ',' << neuron;
+            };
+            const auto relevant = [&](const eve::NeuronId n) {
+                return n == circuit.base.motors[0] || n == circuit.base.motors[1] ||
+                    n == edge.receiver;
+            };
+            std::function<void(std::uint8_t, const eve::bios::FireObservation&)> fires;
+            std::function<void(std::uint8_t, const eve::bios::ImpulseObservation&)> impulses;
+            if (capture) {
+                fires = [&](const std::uint8_t stage, const eve::bios::FireObservation& event) {
+                    if (!relevant(event.neuron)) return;
+                    event_prefix(event.neuron == circuit.base.motors[0] ? "fire_A" :
+                        event.neuron == circuit.base.motors[1] ? "fire_B" : "fire_receiver",
+                        stage, event, event.neuron);
+                    motor << ",,,,,,,,,,,,\n";
+                };
+                impulses = [&](const std::uint8_t stage, const eve::bios::ImpulseObservation& event) {
+                    if (!relevant(event.receiver)) return;
+                    event_prefix("input", stage, event, event.receiver);
+                    motor << ',' << event.synapse << ',' << event.sender << ',' << event.applied_weight
+                        << ',' << event.batch_position << ',' << event.simultaneous_synapses.size()
+                        << ',' << event.net_input << ',' << event.membrane_before << ',' << event.membrane_at_decision
+                        << ',' << event.firing_threshold << ',' << event.refractory_at_decision
+                        << ',' << event.receiver_fired << ',' << event.feedback_context << '\n';
+                };
+            }
             std::ostringstream trace;
             copy.set_trace_stream(&trace);
             const auto row = b511_episode(copy, circuit, b511_pattern(trial, false, inverse),
-                static_cast<std::uint8_t>((seed + 16 + experience) & 1U), false);
+                static_cast<std::uint8_t>((seed + 16 + experience) & 1U), false, true, kB511ElementGap, {}, fires, impulses);
             copy.set_trace_stream(nullptr);
             if (world == 0) {
                 reference_trace = trace.str();
@@ -1558,8 +1598,16 @@ int main(int argc, char** argv) {
     std::filesystem::create_directories(output);
     const auto additional = output / "additional-probes";
     std::filesystem::create_directories(additional);
-    const bool checkpoint_probe = argc > 7 && std::string(argv[7]) == "matched-checkpoints";
+    const bool motor_probe = argc > 7 && std::string(argv[7]) == "matched-motor";
+    const bool checkpoint_probe = motor_probe || (argc > 7 && std::string(argv[7]) == "matched-checkpoints");
     C1Outputs outputs(output, additional, checkpoint_probe);
+    if (motor_probe) {
+        outputs.checkpoint_motor.open(additional / "c2-matched-motor.csv");
+        if (!outputs.checkpoint_motor) throw std::runtime_error("could not write C.2 motor trace");
+        outputs.checkpoint_motor << "seed,candidate,world,kind,episode_phase,time,event,neuron,"
+            "synapse,sender,weight,batch_position,batch_size,net_input,membrane_before,"
+            "decision_membrane,threshold,refractory,fired,feedback\n";
+    }
     std::set<std::uint64_t> replay_seeds;
     if (argc > 8) {
         if (!checkpoint_probe)

@@ -253,13 +253,16 @@ B511Episode b511_episode(
     const B511Pattern pattern, const std::uint8_t exploration,
     const bool learn, const bool allow_exploration = true,
     const std::uint32_t gap = kB511ElementGap,
-    const std::function<void(eve::bios::Runtime&)>& before_feedback = {}) {
+    const std::function<void(eve::bios::Runtime&)>& before_feedback = {},
+    const std::function<void(std::uint8_t, const eve::bios::FireObservation&)>& fire_tap = {},
+    const std::function<void(std::uint8_t, const eve::bios::ImpulseObservation&)>& impulse_tap = {}) {
     B511Episode result;
     result.exploration = exploration;
     const auto before = runtime.metrics();
     std::uint8_t phase = 0;
     runtime.set_fire_observer([&](const eve::bios::FireObservation& event) {
         result.active_neurons.insert(event.neuron);
+        if (fire_tap) fire_tap(phase, event);
         if (event.neuron == circuit.base.motors[0]) {
             if (phase == 0) result.early_a = true;
             else if (phase == 1) result.response_a = true;
@@ -275,6 +278,7 @@ B511Episode b511_episode(
     });
     runtime.set_impulse_observer([&](const eve::bios::ImpulseObservation& event) {
         result.active_synapses.insert(event.synapse);
+        if (impulse_tap) impulse_tap(phase, event);
     });
     const auto first_time = runtime.simulated_time();
     runtime.enqueue_fire(circuit.elements[pattern.first]);
