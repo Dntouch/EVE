@@ -1,3 +1,4 @@
+#include <string_view>
 #if defined(__GNUC__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -364,7 +365,15 @@ int main(int argc, char** argv) {
     if (phase_filter != "both" && phase_filter != "discovery" &&
         phase_filter != "confirmation")
         throw std::invalid_argument("invalid C.2 phase filter");
+    const bool heldout_audit = argc == 5 && std::string(argv[4]) == "audit";
+    if (argc > 4 && !heldout_audit)
+        throw std::invalid_argument("invalid C.2 run mode");
     std::filesystem::create_directories(output);
+    std::ofstream trial_aborts;
+    if (heldout_audit) {
+        trial_aborts.open(output / "trial-aborts.csv");
+        trial_aborts << "phase,task,assignment,neurons,seed,stage,reason\n";
+    }
 
     std::ofstream protocol(output / "preregistered-protocol.csv");
     protocol << "field,value\n"
@@ -425,145 +434,158 @@ int main(int argc, char** argv) {
                     auto& group = totals[std::string(phase_name) + ':' +
                         task_name + ':' + b511_assignment(inverse)];
                     ++group.trials;
-                    B511Circuit circuit;
-                    auto baseline = c1_runtime(neurons, seed, circuit);
-                    for (std::uint32_t episode = 0;
-                         episode < kC2TrainingEpisodes; ++episode) {
-                        const auto training_task =
-                            episode % 2 == 0 ? B511Task::a : B511Task::b;
-                        static_cast<void>(b511_episode(
-                            baseline, circuit,
-                            b511_pattern(training_task, false, inverse),
-                            static_cast<std::uint8_t>((seed + episode) & 1U),
-                            true));
-                    }
-                    // C.2 diagnoses contribution on the structure available at
-                    // selection time.  Further Growth and autonomous internal
-                    // exploration are frozen symmetrically in every causal
-                    // copy so structural divergence cannot masquerade as an
-                    // input-contribution effect.
-                    baseline.set_structural_growth_enabled(false);
-                    baseline.set_autonomous_exploration_enabled(false);
-                    if (!persistence_source) persistence_source = baseline;
-                    auto natural_discovery = baseline;
-                    const auto pattern = b511_pattern(task, false, inverse);
-                    const auto exploration = static_cast<std::uint8_t>(
-                        (seed + kC2TrainingEpisodes) & 1U);
-                    const auto observed = c2_episode(
-                        natural_discovery, circuit, pattern, exploration, true);
-                    const auto selection = c2_select_candidate(
-                        baseline, circuit, observed);
-                    if (!selection.found) continue;
-                    ++group.selected;
-                    const auto& edge = baseline.network().synapse(
-                        selection.candidate);
-                    candidates << phase_name << ',' << task_name << ','
-                        << b511_assignment(inverse) << ',' << neurons << ','
-                        << seed << ',' << selection.candidate << ','
-                        << edge.sender << ',' << edge.receiver << ','
-                        << effect_name(edge.effect) << ',' << edge.weight << ','
-                        << selection.decision.event_index << ','
-                        << selection.decision.simulated_time << ','
-                        << selection.signal.signed_contribution << ','
-                        << selection.signal.observed_margin << ','
-                        << selection.signal.counterfactual_margin_without_candidate
-                        << ',' << selection.signal.predicted_receiver_flip << ','
-                        << selection.eligibility_present << ','
-                        << eve::research::c2_contribution_class_name(
-                               selection.signal.classification)
-                        << ',' << selection.signal.local_competition << ','
-                        << selection.signal.competing_inputs << ','
-                        << static_cast<unsigned>(
-                               selection.signal.magnitude_quartile) << '\n';
-
-                    std::array<C2VariantResult, 5> variants{{
-                        C2VariantResult(baseline), C2VariantResult(baseline),
-                        C2VariantResult(baseline), C2VariantResult(baseline),
-                        C2VariantResult(baseline)}};
-                    for (std::uint32_t variant = 0; variant < variants.size();
-                         ++variant) {
-                        variants[variant] = c2_run_variant(
-                            baseline, circuit, pattern, exploration, selection,
-                            static_cast<C2Variant>(variant));
-                    }
-                    const auto& natural = variants[0];
-                    const auto& ablated = variants[1];
-                    const auto& identity = variants[2];
-                    const bool deterministic =
-                        !c2_behavior_differs(natural.episode.behavior,
-                                             identity.episode.behavior) &&
-                        natural.weight_after == identity.weight_after &&
-                        natural.runtime.state_fingerprint() ==
-                            identity.runtime.state_fingerprint();
-                    group.identity_passed += deterministic;
-                    const bool behavior_causal = c2_behavior_differs(
-                        natural.episode.behavior, ablated.episode.behavior);
-                    const bool receiver_causal =
-                        c2_selected_receiver_active(natural, selection) !=
-                        c2_selected_receiver_active(ablated, selection);
-                    group.local_predictions +=
-                        selection.signal.predicted_receiver_flip;
-                    group.eligibility_predictions +=
-                        selection.eligibility_present;
-                    group.behavior_causal += behavior_causal;
-                    group.local_true_positive +=
-                        selection.signal.predicted_receiver_flip &&
-                        behavior_causal;
-                    group.eligibility_true_positive +=
-                        selection.eligibility_present && behavior_causal;
-                    group.isolated_candidate_writes +=
-                        natural.weight_after != variants[4].weight_after;
-                    group.valid += natural.runtime.network().validate();
-                    prediction << phase_name << ',' << task_name << ','
-                        << b511_assignment(inverse) << ',' << neurons << ','
-                        << seed << ',' << selection.candidate << ','
-                        << selection.eligibility_present << ','
-                        << selection.signal.predicted_receiver_flip << ','
-                        << receiver_causal << ',' << behavior_causal << ','
-                        << (selection.eligibility_present == behavior_causal)
-                        << ','
-                        << (selection.signal.predicted_receiver_flip ==
-                            behavior_causal) << '\n';
-                    for (std::uint32_t variant = 0; variant < variants.size();
-                         ++variant) {
-                        const auto& item = variants[variant];
-                        const auto kind = static_cast<C2Variant>(variant);
-                        interventions << phase_name << ',' << task_name << ','
+                    std::string_view stage = "training";
+                    try {
+                        B511Circuit circuit;
+                        auto baseline = c1_runtime(neurons, seed, circuit);
+                        for (std::uint32_t episode = 0;
+                             episode < kC2TrainingEpisodes; ++episode) {
+                            const auto training_task =
+                                episode % 2 == 0 ? B511Task::a : B511Task::b;
+                            static_cast<void>(b511_episode(
+                                baseline, circuit,
+                                b511_pattern(training_task, false, inverse),
+                                static_cast<std::uint8_t>((seed + episode) & 1U),
+                                true));
+                        }
+                        // C.2 diagnoses contribution on the structure available at
+                        // selection time.  Further Growth and autonomous internal
+                        // exploration are frozen symmetrically in every causal
+                        // copy so structural divergence cannot masquerade as an
+                        // input-contribution effect.
+                        baseline.set_structural_growth_enabled(false);
+                        baseline.set_autonomous_exploration_enabled(false);
+                        if (!persistence_source) persistence_source = baseline;
+                        stage = "observation";
+                        auto natural_discovery = baseline;
+                        const auto pattern = b511_pattern(task, false, inverse);
+                        const auto exploration = static_cast<std::uint8_t>(
+                            (seed + kC2TrainingEpisodes) & 1U);
+                        const auto observed = c2_episode(
+                            natural_discovery, circuit, pattern, exploration, true);
+                        const auto selection = c2_select_candidate(
+                            baseline, circuit, observed);
+                        if (!selection.found) continue;
+                        stage = "intervention";
+                        std::array<C2VariantResult, 5> variants{{
+                            C2VariantResult(baseline), C2VariantResult(baseline),
+                            C2VariantResult(baseline), C2VariantResult(baseline),
+                            C2VariantResult(baseline)}};
+                        for (std::uint32_t variant = 0; variant < variants.size();
+                             ++variant) {
+                            variants[variant] = c2_run_variant(
+                                baseline, circuit, pattern, exploration, selection,
+                                static_cast<C2Variant>(variant));
+                        }
+                        ++group.selected;
+                        const auto& edge = baseline.network().synapse(
+                            selection.candidate);
+                        candidates << phase_name << ',' << task_name << ','
                             << b511_assignment(inverse) << ',' << neurons << ','
                             << seed << ',' << selection.candidate << ','
-                            << c2_variant_name(kind) << ','
-                            << action_name(item.episode.behavior) << ','
-                            << item.episode.behavior.correct << ','
-                            << (item.episode.behavior.early_a ||
-                                item.episode.behavior.early_b) << ','
-                            << (item.episode.behavior.final_a &&
-                                item.episode.behavior.final_b) << ','
-                            << c2_selected_receiver_active(item, selection) << ','
-                            << item.weight_before << ',' << item.weight_after
-                            << ',' << item.episode.behavior.positive_writes << ','
-                            << item.episode.behavior.negative_writes << ','
-                            << c2_behavior_differs(
-                                   natural.episode.behavior,
-                                   item.episode.behavior)
-                            << ',' << (kind == C2Variant::identity ?
-                                          deterministic : true)
-                            << ',' << item.runtime.network().validate() << '\n';
-                    }
-                    c2_write_retrieval(
-                        retrieval, phase_name, task_name, inverse, neurons,
-                        seed, selection, natural, circuit);
-                    try {
-                        c2_write_longitudinal(
-                            longitudinal, phase_name, task_name, inverse,
-                            neurons, seed, selection.candidate, circuit,
-                            variants);
+                            << edge.sender << ',' << edge.receiver << ','
+                            << effect_name(edge.effect) << ',' << edge.weight << ','
+                            << selection.decision.event_index << ','
+                            << selection.decision.simulated_time << ','
+                            << selection.signal.signed_contribution << ','
+                            << selection.signal.observed_margin << ','
+                            << selection.signal.counterfactual_margin_without_candidate
+                            << ',' << selection.signal.predicted_receiver_flip << ','
+                            << selection.eligibility_present << ','
+                            << eve::research::c2_contribution_class_name(
+                                   selection.signal.classification)
+                            << ',' << selection.signal.local_competition << ','
+                            << selection.signal.competing_inputs << ','
+                            << static_cast<unsigned>(
+                                   selection.signal.magnitude_quartile) << '\n';
+
+                        const auto& natural = variants[0];
+                        const auto& ablated = variants[1];
+                        const auto& identity = variants[2];
+                        const bool deterministic =
+                            !c2_behavior_differs(natural.episode.behavior,
+                                                 identity.episode.behavior) &&
+                            natural.weight_after == identity.weight_after &&
+                            natural.runtime.state_fingerprint() ==
+                                identity.runtime.state_fingerprint();
+                        group.identity_passed += deterministic;
+                        const bool behavior_causal = c2_behavior_differs(
+                            natural.episode.behavior, ablated.episode.behavior);
+                        const bool receiver_causal =
+                            c2_selected_receiver_active(natural, selection) !=
+                            c2_selected_receiver_active(ablated, selection);
+                        group.local_predictions +=
+                            selection.signal.predicted_receiver_flip;
+                        group.eligibility_predictions +=
+                            selection.eligibility_present;
+                        group.behavior_causal += behavior_causal;
+                        group.local_true_positive +=
+                            selection.signal.predicted_receiver_flip &&
+                            behavior_causal;
+                        group.eligibility_true_positive +=
+                            selection.eligibility_present && behavior_causal;
+                        group.isolated_candidate_writes +=
+                            natural.weight_after != variants[4].weight_after;
+                        group.valid += natural.runtime.network().validate();
+                        prediction << phase_name << ',' << task_name << ','
+                            << b511_assignment(inverse) << ',' << neurons << ','
+                            << seed << ',' << selection.candidate << ','
+                            << selection.eligibility_present << ','
+                            << selection.signal.predicted_receiver_flip << ','
+                            << receiver_causal << ',' << behavior_causal << ','
+                            << (selection.eligibility_present == behavior_causal)
+                            << ','
+                            << (selection.signal.predicted_receiver_flip ==
+                                behavior_causal) << '\n';
+                        for (std::uint32_t variant = 0; variant < variants.size();
+                             ++variant) {
+                            const auto& item = variants[variant];
+                            const auto kind = static_cast<C2Variant>(variant);
+                            interventions << phase_name << ',' << task_name << ','
+                                << b511_assignment(inverse) << ',' << neurons << ','
+                                << seed << ',' << selection.candidate << ','
+                                << c2_variant_name(kind) << ','
+                                << action_name(item.episode.behavior) << ','
+                                << item.episode.behavior.correct << ','
+                                << (item.episode.behavior.early_a ||
+                                    item.episode.behavior.early_b) << ','
+                                << (item.episode.behavior.final_a &&
+                                    item.episode.behavior.final_b) << ','
+                                << c2_selected_receiver_active(item, selection) << ','
+                                << item.weight_before << ',' << item.weight_after
+                                << ',' << item.episode.behavior.positive_writes << ','
+                                << item.episode.behavior.negative_writes << ','
+                                << c2_behavior_differs(
+                                       natural.episode.behavior,
+                                       item.episode.behavior)
+                                << ',' << (kind == C2Variant::identity ?
+                                              deterministic : true)
+                                << ',' << item.runtime.network().validate() << '\n';
+                        }
+                        stage = "retrieval";
+                        c2_write_retrieval(
+                            retrieval, phase_name, task_name, inverse, neurons,
+                            seed, selection, natural, circuit);
+                        try {
+                            c2_write_longitudinal(
+                                longitudinal, phase_name, task_name, inverse,
+                                neurons, seed, selection.candidate, circuit,
+                                variants);
+                        } catch (const std::runtime_error& error) {
+                            ++group.longitudinal_aborts;
+                            longitudinal_aborts << phase_name << ',' << task_name
+                                << ',' << b511_assignment(inverse) << ','
+                                << neurons << ',' << seed << ','
+                                << selection.candidate << ',' << error.what()
+                                << ",1\n";
+                        }
                     } catch (const std::runtime_error& error) {
-                        ++group.longitudinal_aborts;
-                        longitudinal_aborts << phase_name << ',' << task_name
-                            << ',' << b511_assignment(inverse) << ','
-                            << neurons << ',' << seed << ','
-                            << selection.candidate << ',' << error.what()
-                            << ",1\n";
+                        if (!heldout_audit ||
+                            std::string_view(error.what()) !=
+                                "event processing limit reached inside batch") throw;
+                        trial_aborts << phase_name << ',' << task_name << ','
+                            << b511_assignment(inverse) << ',' << neurons << ','
+                            << seed << ',' << stage << ',' << error.what() << '\n';
                     }
                 }
             }

@@ -1,0 +1,2 @@
+phase,task,assignment,neurons,seed,stage,reason
+discovery,B,normal,32,901062,training,event processing limit reached inside batch
