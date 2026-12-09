@@ -157,3 +157,6 @@ if(BUILD_TESTING)
     target_link_libraries(eve_tests PRIVATE eve_core)
     add_test(NAME eve_core_tests COMMAND eve_tests)
 endif()
+
+add_executable(eve_research_c2_early_edge_mask src/research_c2_early_edge_mask.cpp)
+target_link_libraries(eve_research_c2_early_edge_mask PRIVATE eve_core)
