@@ -76,6 +76,7 @@ struct C1Outputs {
     std::ofstream fresh_trace_snapshots;
     std::ofstream fresh_trace_removals;
     std::ofstream fresh_trace_formations;
+    std::ofstream fresh_phase_events;
     std::ofstream fresh_candidates;
 
     C1Outputs(const std::filesystem::path& output,
@@ -1543,10 +1544,36 @@ TrialSummary run_c1_trial(
         const std::int32_t selected_before = historical && *historical <
             runtime.network().synapse_count()
             ? runtime.network().synapse(*historical).weight : -1;
+        std::function<void(std::uint8_t, const eve::bios::FireObservation&)> fire_tap;
+        std::function<void(std::uint8_t, const eve::bios::ImpulseObservation&)> impulse_tap;
+        if (outputs.fresh_phase_events.is_open() && !historical) {
+            fire_tap = [&](std::uint8_t, const eve::bios::FireObservation& fire) {
+                outputs.fresh_phase_events << seed << ',' << episode << ','
+                    << fire.event_index << ',' << fire.simulated_time << ",fire,"
+                    << fire.neuron << ",,," << join_ids(runtime.network().outgoing_synapses(fire.neuron))
+                    << '\n';
+            };
+            impulse_tap = [&](std::uint8_t, const eve::bios::ImpulseObservation& input) {
+                outputs.fresh_phase_events << seed << ',' << episode << ','
+                    << input.event_index << ',' << input.simulated_time << ",impulse,"
+                    << input.receiver << ',' << input.sender << ',' << input.synapse
+                    << ",\n";
+            };
+            runtime.set_phase_reset_observer(
+                [&](const std::uint64_t index, const std::uint64_t time,
+                    const eve::NeuronId receiver, const bool post_fire) {
+                    outputs.fresh_phase_events << seed << ',' << episode << ','
+                        << index << ',' << time << ','
+                        << (post_fire ? "post_fire_reset" : "phase_limit_reset")
+                        << ',' << receiver << ",,,\n";
+                });
+        }
         const auto row = b511_episode(
             runtime, circuit, b511_pattern(selected_task, false, inverse),
             static_cast<std::uint8_t>((seed + episode) & 1U),
-            c1_learning_enabled(task, episode));
+            c1_learning_enabled(task, episode), true, kB511ElementGap, {},
+            fire_tap, impulse_tap);
+        runtime.set_phase_reset_observer({});
         runtime.set_modulation_receipt_observer({});
         runtime.set_eligibility_removal_observer({});
         runtime.set_eligibility_formation_observer({});
@@ -1895,7 +1922,9 @@ int main(int argc, char** argv) {
     const auto additional = output / "additional-probes";
     std::filesystem::create_directories(additional);
     const bool cohort_probe = argc > 7 && std::string(argv[7]) == "motor-cohort";
-    const bool fresh_formation = argc > 7 && std::string(argv[7]) == "fresh-trace-formation-audit";
+    const bool fresh_phase = argc > 7 && std::string(argv[7]) == "fresh-phase-audit";
+    const bool fresh_formation = fresh_phase ||
+        (argc > 7 && std::string(argv[7]) == "fresh-trace-formation-audit");
     const bool fresh_trace = fresh_formation ||
         (argc > 7 && std::string(argv[7]) == "fresh-trace-audit");
     const bool fresh_audit = fresh_trace ||
@@ -1938,6 +1967,12 @@ int main(int argc, char** argv) {
             throw std::runtime_error("could not write C.2 eligibility formation audit");
         outputs.fresh_trace_formations << "seed,episode,event_index,time,receiver,generation,"
             "feedback_origin,candidate_capacity,trigger_inputs,recent_memory,active_in_memory,selected\n";
+    }
+    if (fresh_phase) {
+        outputs.fresh_phase_events.open(additional / "c2-fresh-phase-events.csv");
+        if (!outputs.fresh_phase_events)
+            throw std::runtime_error("could not write C.2 phase audit");
+        outputs.fresh_phase_events << "seed,episode,event_index,time,kind,neuron,sender,synapse,outgoing\n";
     }
     if (cohort_probe) {
         outputs.motor_cohort.open(additional / "c2-motor-cohort.csv");

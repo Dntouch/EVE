@@ -540,6 +540,9 @@ brainstem::ImpulseBatchResult Runtime::process_simultaneous_impulses(
     auto batch = brainstem_.receive_impulse_batch(
         network_, canonical, config_, &rng_);
     ++metrics_.simultaneous_input_batches;
+    if (phase_reset_observer_ && batch.phase_completed &&
+        !(batch.fired && config_.eligibility_selection == EligibilitySelection::active_phase))
+        phase_reset_observer_(metrics_.processed_events, simulated_time_, receiver, false);
 
     brainstem::EligibilityResult eligibility;
     if (batch.fired && config_.eligibility_selection != EligibilitySelection::none) {
@@ -620,6 +623,8 @@ brainstem::ImpulseBatchResult Runtime::process_simultaneous_impulses(
     if (batch.fired && config_.eligibility_selection ==
                            EligibilitySelection::active_phase) {
         network_.reset_incoming_activity(receiver);
+        if (phase_reset_observer_)
+            phase_reset_observer_(metrics_.processed_events, simulated_time_, receiver, true);
     }
     if (batch.fired) {
         enqueue_event(EventKind::fire, receiver, simulated_time_);
@@ -1260,6 +1265,10 @@ void Runtime::set_recovery_observer(RecoveryObserver observer) {
 void Runtime::set_subthreshold_relaxation_observer(
     SubthresholdRelaxationObserver observer) {
     subthreshold_relaxation_observer_ = std::move(observer);
+}
+
+void Runtime::set_phase_reset_observer(PhaseResetObserver observer) {
+    phase_reset_observer_ = std::move(observer);
 }
 
 void Runtime::set_eligibility_formation_observer(EligibilityFormationObserver observer) {
@@ -3068,6 +3077,9 @@ void Runtime::process_impulse(
     }
     const brainstem::ImpulseResult result =
         brainstem_.receive_impulse(network_, synapse, config_, &rng_);
+    if (phase_reset_observer_ && result.phase_completed &&
+        !(result.fired && config_.eligibility_selection == EligibilitySelection::active_phase))
+        phase_reset_observer_(metrics_.processed_events, simulated_time_, before.receiver, false);
     if (result.effect == SynapticEffect::inhibitory) {
         ++metrics_.inhibitory_impulses;
         metrics_.inhibitory_applied_strength +=
@@ -3139,6 +3151,8 @@ void Runtime::process_impulse(
                             EligibilitySelection::active_phase) {
         // Delimit the next postsynaptic decision locally.  G3 stays intact.
         network_.reset_incoming_activity(before.receiver);
+        if (phase_reset_observer_)
+            phase_reset_observer_(metrics_.processed_events, simulated_time_, before.receiver, true);
     }
 
     if (trace_stream_ != nullptr) {

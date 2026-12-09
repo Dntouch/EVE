@@ -415,6 +415,9 @@ public:
         std::uint64_t, std::uint64_t, NeuronId, bool,
         const std::vector<SynapseId>&, const brainstem::EligibilityResult&)>;
     void set_eligibility_formation_observer(EligibilityFormationObserver observer);
+    using PhaseResetObserver =
+        std::function<void(std::uint64_t, std::uint64_t, NeuronId, bool)>;
+    void set_phase_reset_observer(PhaseResetObserver observer);
     void set_experimental_plasticity_write_interceptor(
         PlasticityWriteInterceptor interceptor);
     [[nodiscard]] static MotorCausality analyze_motor_causality(
@@ -516,6 +519,7 @@ private:
     ModulationReceiptObserver modulation_receipt_observer_;
     EligibilityRemovalObserver eligibility_removal_observer_;
     EligibilityFormationObserver eligibility_formation_observer_;
+    PhaseResetObserver phase_reset_observer_;
     PlasticityWriteInterceptor plasticity_write_interceptor_;
     brainstem::MotorOutput motor_output_;
     std::vector<NeuronId> innate_reservations_;
