@@ -5,12 +5,23 @@
 #undef EVE_RESEARCH_STAGE_C1_EMBEDDED
 
 int main(int argc, char** argv) {
-    if (argc != 2) throw std::invalid_argument("usage: <output directory>");
+    const bool idle_audit = argc == 3 && std::string(argv[2]) == "--idle-audit";
+    if (argc != 2 && !idle_audit)
+        throw std::invalid_argument("usage: <output directory> [--idle-audit]");
     const std::filesystem::path dir(argv[1]);
     std::filesystem::create_directories(dir);
     std::ofstream train(dir / "training.csv"), probe(dir / "probes.csv"),
         summary(dir / "seeds.csv");
     if (!train || !probe || !summary) throw std::runtime_error("cannot open report outputs");
+    std::ofstream idle;
+    if (idle_audit) {
+        idle.open(dir / "idle-probes.csv");
+        if (!idle) throw std::runtime_error("cannot open idle report");
+        idle << "seed,task,inverse,arm,idle_ticks,elapsed_ticks,idle_events,"
+            "membrane_nonzero,refractory_nonzero,active_eligibility,context_traces,"
+            "local_events,active_synapses,persistent_match,cue,target,"
+            "early_a,early_b,response_a,response_b,correct\n";
+    }
     train << "seed,task,inverse,arm,episode,cue,target,assigned_explorer,explored,"
         "early_a,early_b,response_a,response_b,exploration_a,exploration_b,correct,feedback\n";
     probe << "seed,task,inverse,arm,episodes_trained,cue,target,early_a,early_b,"
@@ -61,6 +72,56 @@ int main(int argc, char** argv) {
                                 << ',' << row.correct << '\n';
                         }
                     };
+                    const auto measure_idle = [&] {
+                        const auto reference = run.state_fingerprint();
+                        const auto& original_edges = run.network().synapses();
+                        for (const std::uint64_t delay : {0, 16, 64, 256}) {
+                            auto waited = run;
+                            waited.set_structural_growth_enabled(false);
+                            waited.set_experimental_plasticity_writes_suppressed(true);
+                            const auto start = waited.simulated_time();
+                            const auto events = delay ? waited.advance_time_to(start + delay) : 0;
+                            const auto elapsed = waited.simulated_time() - start;
+                            const auto& n = waited.network();
+                            const auto& edges = n.synapses();
+                            const auto persistent = edges.size() == original_edges.size() &&
+                                std::equal(edges.begin(), edges.end(), original_edges.begin(),
+                                    [](const auto& a, const auto& b) {
+                                        return a.sender == b.sender && a.receiver == b.receiver &&
+                                            a.weight == b.weight && a.effect == b.effect &&
+                                            a.plasticity_protected == b.plasticity_protected;
+                                    });
+                            if (!persistent || elapsed != delay || !n.validate())
+                                throw std::runtime_error("idle period changed persistent state or failed");
+                            std::size_t nonzero = 0, refractory = 0, contexts = 0, local = 0, active = 0;
+                            for (eve::NeuronId id = 0; id < n.neuron_count(); ++id) {
+                                nonzero += n.neuron(id).membrane_potential != 0;
+                                refractory += n.neuron(id).refractory_events_remaining != 0;
+                                contexts += n.context_traces(id).size();
+                                local += n.local_event_memory(id).size();
+                            }
+                            for (const auto& e : edges) active += e.activity_count != 0;
+                            const auto fork_state = waited.state_fingerprint();
+                            for (std::uint32_t cue = 0; cue < 2; ++cue) {
+                                auto copy = waited;
+                                const auto p = pattern(cue);
+                                const auto row = b511_episode(copy, circuit, p, 0, false, false);
+                                if (row.explored || row.positive_writes || row.negative_writes ||
+                                    run.state_fingerprint() != reference ||
+                                    waited.state_fingerprint() != fork_state ||
+                                    copy.network().synapse_count() != n.synapse_count() ||
+                                    !copy.network().validate())
+                                    throw std::runtime_error("invalid isolated idle probe");
+                                idle << seed << ',' << group.second << ',' << inverse << ',' << arm
+                                    << ',' << delay << ',' << elapsed << ',' << events << ',' << nonzero
+                                    << ',' << refractory << ',' << n.active_eligibility_count() << ','
+                                    << contexts << ',' << local << ',' << active << ',' << persistent
+                                    << ',' << (cue ? 'R' : 'Q') << ',' << (p.target_a ? 'A' : 'B')
+                                    << ',' << row.early_a << ',' << row.early_b << ',' << row.response_a
+                                    << ',' << row.response_b << ',' << row.correct << '\n';
+                            }
+                        }
+                    };
                     measure(0);
                     for (std::uint32_t ep = 0; ep < 16; ++ep) {
                         const auto p = pattern(ep);
@@ -82,6 +143,7 @@ int main(int argc, char** argv) {
                         }
                         if (ep == 7 || ep == 15) measure(ep + 1);
                     }
+                    if (idle_audit) measure_idle();
                     if (!run.network().validate()) throw std::runtime_error("invalid trained state");
                     summary << seed << ',' << group.second << ',' << inverse << ',' << arm
                         << ',' << run.network().synapse_count() - initial_edges << ','
