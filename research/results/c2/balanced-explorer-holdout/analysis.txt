@@ -1,0 +1,12 @@
+P_to_Q_or_R 0 Q net 13 gains 13 losses 0
+P_to_Q_or_R 0 R net 3 gains 5 losses 2
+P_to_Q_or_R 1 Q net 12 gains 12 losses 0
+P_to_Q_or_R 1 R net 1 gains 4 losses 3
+mixed_A_B 0 Q net 13 gains 13 losses 0
+mixed_A_B 0 R net 2 gains 4 losses 2
+mixed_A_B 1 Q net 13 gains 13 losses 0
+mixed_A_B 1 R net 2 gains 4 losses 2
+primary 32 91 of 128; delta 0.4609375 seed bootstrap 95% interval (0.359375, 0.5546875)
+secondary native0/8/16 [0, 0] [32, 45] [32, 72]
+secondary membrane-zero0/8 [0, 0] [32, 72]
+preregistered broad replication: True
