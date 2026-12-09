@@ -1,0 +1,5 @@
+delivery_order,modulation,selected,writes_1_to_2,final_weight
+after,0,0,0,1
+after,1,0,0,1
+before,0,1,0,1
+before,1,1,1,2
