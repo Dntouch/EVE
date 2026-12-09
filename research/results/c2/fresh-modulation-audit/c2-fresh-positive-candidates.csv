@@ -1,0 +1,14 @@
+seed,episode,event_index,time,receiver,candidate,effect,generation,local_polarity,weight_before,proposed_weight,weight_after,outcome
+2720320,11,503,180,5,51,excitatory,8,1,0,1,1,changed
+2720322,8,368,132,4,49,excitatory,9,1,0,1,1,changed
+2720322,14,619,228,4,49,excitatory,14,1,0,1,1,changed
+2725321,15,665,244,4,51,excitatory,9,1,0,1,1,changed
+2725323,15,681,244,4,53,excitatory,12,1,0,1,1,changed
+2740320,4,189,68,4,48,excitatory,3,1,0,1,1,changed
+2740320,10,449,164,4,48,excitatory,10,1,0,1,1,changed
+2740322,7,318,116,5,43,excitatory,6,1,0,1,1,changed
+2740322,13,601,212,5,43,excitatory,13,1,0,1,1,changed
+2745323,4,187,68,5,48,excitatory,3,1,0,1,1,changed
+2745323,9,416,148,4,49,excitatory,7,1,0,1,1,changed
+2745323,10,461,164,5,48,excitatory,10,1,0,1,1,changed
+2745323,15,731,244,4,49,excitatory,16,1,0,1,1,changed

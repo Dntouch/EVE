@@ -1,0 +1,5 @@
+phase,subset,trials,selected,local_competition,local_positive,eligibility_positive,discordant_predictions,behavior_causal,receiver_causal,local_correct,eligibility_correct,local_only_correct,eligibility_only_correct
+discovery,original,32,11,0,11,11,0,5,3,5,5,0,0
+discovery,heldout,224,101,0,101,101,0,67,36,67,67,0,0
+confirmation,original,32,13,0,13,13,0,8,5,8,8,0,0
+confirmation,heldout,224,98,0,98,98,0,68,39,68,68,0,0

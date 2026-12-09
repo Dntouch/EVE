@@ -144,6 +144,9 @@ target_link_libraries(eve_research_stage_c1 PRIVATE eve_core)
 add_executable(eve_research_stage_c2 src/research_stage_c2.cpp)
 target_link_libraries(eve_research_stage_c2 PRIVATE eve_core)
 
+add_executable(eve_research_c2_capture_order src/research_c2_capture_order.cpp)
+target_link_libraries(eve_research_c2_capture_order PRIVATE eve_core)
+
 add_executable(eve_structural_safety_preflight
     src/structural_safety_preflight.cpp)
 target_link_libraries(eve_structural_safety_preflight PRIVATE eve_core)
@@ -154,3 +157,6 @@ if(BUILD_TESTING)
     target_link_libraries(eve_tests PRIVATE eve_core)
     add_test(NAME eve_core_tests COMMAND eve_tests)
 endif()
+
+add_executable(eve_research_c2_early_edge_mask src/research_c2_early_edge_mask.cpp)
+target_link_libraries(eve_research_c2_early_edge_mask PRIVATE eve_core)

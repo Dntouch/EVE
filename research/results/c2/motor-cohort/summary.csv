@@ -1,0 +1,3 @@
+cohort,targets,eligible,delivery_not_unique,verified,sham_no_response,no_response_added,sham_single_response,timing_changed,timing_pattern_048,sham_correct,mask_correct,score_changed
+known,12,6,0,6,0,0,6,6,6,0,0,0
+other,64,0,0,0,0,0,0,0,0,0,0,0

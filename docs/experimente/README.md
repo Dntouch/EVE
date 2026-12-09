@@ -264,3 +264,8 @@ Handlungsbeiträge in Vor-Handlungs-, Schreib- und Abrufkopien. 13/24
 Ablationen verändern das Verhalten, aber Eligibility und das neue lokale
 Margensignal sagen beide 24/24 Fälle positiv voraus. Der zusätzliche Wert ist
 damit noch kein besserer Selektor; eine Produktionsregel bleibt gesperrt.
+
+Der [C.2-Folgeversuch mit gematchten Zustandskopien](046-c2-gematchte-zustandskopien.md)
+trennt erneut Eingangsfunktion und Verhalten. Am Schritt 128 gibt es für den
+jeweils ursprünglich ausgewählten Eingang keinen qualifizierenden
+2→1-Vergleich; die zusätzlichen Eingangstests werden separat berichtet.

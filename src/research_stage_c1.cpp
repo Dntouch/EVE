@@ -66,9 +66,22 @@ struct C1Outputs {
     std::ofstream k1;
     std::ofstream k2;
     std::ofstream k2_summary;
+    std::ofstream checkpoint_perturbations;
+    std::ofstream checkpoint_motor;
+    std::ofstream checkpoint_motor_outcome;
+    std::ofstream motor_cohort;
+    std::ofstream fresh_motor_screen;
+    std::ofstream fresh_baselines;
+    std::ofstream fresh_receipts;
+    std::ofstream fresh_trace_snapshots;
+    std::ofstream fresh_trace_removals;
+    std::ofstream fresh_trace_formations;
+    std::ofstream fresh_phase_events;
+    std::ofstream fresh_candidates;
 
     C1Outputs(const std::filesystem::path& output,
-              const std::filesystem::path& additional)
+              const std::filesystem::path& additional,
+              const bool checkpoint_probe = false)
         : reconstruction(output / "historical-case-reconstruction.csv"),
           eligibility(output / "eligibility-modulation-analysis.csv"),
           prospective(output / "prospective-connections.csv"),
@@ -83,6 +96,16 @@ struct C1Outputs {
           k1(additional / "k1-partial-attenuation.csv"),
           k2(additional / "k2-alternative-path-timeline.csv"),
           k2_summary(additional / "k2-transition-summary.csv") {
+        if (checkpoint_probe) {
+            checkpoint_perturbations.open(additional / "c2-matched-checkpoints.csv");
+            if (!checkpoint_perturbations)
+                throw std::runtime_error("could not write C.2 checkpoint table");
+            checkpoint_perturbations << "population,phase,task,assignment,neurons,seed,original_synapse,"
+                "trajectory,experience,candidate,candidate_kind,weight,eligible,world,"
+                "direct_before,direct_after,action,correct,receiver_active,"
+                "active_functional_alternatives,isolated_alternatives_before,"
+                "isolated_alternatives_after,isolated_alternative_set_changed,sham_trace_equal,valid\n";
+        }
         reconstruction << "population,phase,task,assignment,neurons,seed,selected_synapse,"
             "episode,event,weight_before,weight_after,sender,receiver,effect,"
             "receiver_membrane,receiver_refractory,active_selected,response,correct,"
@@ -977,6 +1000,258 @@ bool write_k2_checkpoint(
     return any_substitution;
 }
 
+// Cohort membership depends on the archived seed manifest, not the outcome.
+void write_c2_motor_cohort(std::ostream& out, const eve::bios::Runtime& source,
+                           const B511Circuit& circuit, B511Pattern pattern,
+                           const std::uint64_t seed) {
+    auto base = source;
+    base.set_structural_growth_enabled(false);
+    base.set_autonomous_exploration_enabled(false);
+    for (unsigned target = 0; target < 2; ++target) {
+        const auto receiver = circuit.base.decisions[target];
+        const auto first = base.network().find_synapse(circuit.elements[pattern.first], receiver);
+        const auto second = base.network().find_synapse(circuit.elements[pattern.second], receiver);
+        const auto start = [&](const char* arm) { out << seed << ',' << target << ',' << arm; };
+        if (!first || !second || base.network().synapse(*first).weight != 2 ||
+                base.network().synapse(*second).weight != 1 ||
+                base.network().synapse(*first).effect != eve::SynapticEffect::excitatory ||
+                base.network().synapse(*second).effect != eve::SynapticEffect::excitatory) {
+            start("ineligible");
+            out << ",,,,,,,,,,,,,,,\n";
+            continue;
+        }
+        std::string sham_reference;
+        std::uint64_t fingerprint_reference = 0;
+        for (unsigned arm = 0; arm < 4; ++arm) {
+            auto copy = base;
+            if (copy.state_fingerprint() != base.state_fingerprint())
+                throw std::runtime_error("cohort checkpoint copy differs");
+            if (arm > 0) copy.set_experimental_synapse_weight(*first, 1);
+            std::function<void(eve::bios::Runtime&, bool)> gate;
+            if (arm >= 2) gate = [second, arm](eve::bios::Runtime& r, bool entering) {
+                r.set_experimental_synapse_weight(*second, entering && arm == 3 ? 0 : 1);
+            };
+            std::ostringstream trace;
+            copy.set_trace_stream(&trace);
+            unsigned app_count = 0;
+            int applied = -99;
+            std::int64_t potential = -99, threshold = -99;
+            const auto row = b511_episode(copy, circuit, pattern,
+                static_cast<std::uint8_t>(seed & 1U), false, true, kB511ElementGap, {}, {},
+                [&](std::uint8_t phase, const eve::bios::ImpulseObservation& e) {
+                    if (phase != 1 || e.synapse != *second) return;
+                    ++app_count;
+                    applied = e.applied_weight;
+                    potential = e.membrane_at_decision;
+                    threshold = e.firing_threshold;
+                }, gate);
+            copy.set_trace_stream(nullptr);
+            if (arm == 1) {
+                sham_reference = trace.str();
+                fingerprint_reference = copy.state_fingerprint();
+            }
+            if (arm == 2 && (sham_reference != trace.str() ||
+                    fingerprint_reference != copy.state_fingerprint()))
+                throw std::runtime_error("cohort sham altered state or trace");
+            if (copy.network().synapse(*second).weight != 1 || !copy.network().validate())
+                throw std::runtime_error("cohort phase-1 mask failed to restore valid state");
+            start(std::array<const char*, 4>{"baseline2","weight1","sham1","mask1"}[arm]);
+            out << ',' << *first << ',' << *second << ',' << pattern.target_a
+                << ',' << app_count << ',' << applied << ',' << potential << ',' << threshold
+                << ',' << row.early_a << ',' << row.early_b << ',' << row.response_a
+                << ',' << row.response_b << ',' << row.explored
+                << ',' << row.exploration_a << ',' << row.exploration_b
+                << ',' << row.correct << '\n';
+        }
+    }
+}
+
+// Derived diagnostic copies only. Never change the continuing C.1 worlds.
+void write_c2_matched_checkpoint(
+    C1Outputs& outputs, const std::string& population, const char* phase,
+    const std::string& task, const bool inverse, const std::uint32_t neurons,
+    const std::uint64_t seed, const eve::SynapseId original,
+    const char* trajectory, const std::uint32_t experience,
+    const eve::bios::Runtime& source, const B511Circuit& circuit) {
+    if (outputs.fresh_motor_screen.is_open() && experience == 128 &&
+            std::string(trajectory) == "W1") {
+        const auto pattern = b511_pattern(c1_task_for_episode(task, 16 + experience), false, inverse);
+        const auto& network = source.network();
+        for (unsigned target = 0; target < 2; ++target) {
+            const auto receiver = circuit.base.decisions[target];
+            const auto first = network.find_synapse(circuit.elements[pattern.first], receiver);
+            const auto second = network.find_synapse(circuit.elements[pattern.second], receiver);
+            const auto print_edge = [&](const std::optional<eve::SynapseId> id) {
+                if (!id) { outputs.fresh_motor_screen << ",,missing"; return; }
+                const auto edge = network.synapse(*id);
+                outputs.fresh_motor_screen << ',' << *id << ',' << edge.weight << ','
+                    << effect_name(edge.effect);
+            };
+            const bool eligible = first && second && network.synapse(*first).weight == 2 &&
+                network.synapse(*second).weight == 1 &&
+                network.synapse(*first).effect == eve::SynapticEffect::excitatory &&
+                network.synapse(*second).effect == eve::SynapticEffect::excitatory;
+            outputs.fresh_motor_screen << seed << ',' << original << ',' << target;
+            print_edge(first);
+            print_edge(second);
+            outputs.fresh_motor_screen << ',' << eligible << '\n';
+        }
+    }
+    if (outputs.motor_cohort.is_open() && experience == 128 && std::string(trajectory) == "W1")
+        write_c2_motor_cohort(outputs.motor_cohort, source, circuit,
+            b511_pattern(c1_task_for_episode(task, 16 + experience), false, inverse), seed);
+    auto& out = outputs.checkpoint_perturbations;
+    if (!out.is_open()) return;
+    auto baseline = source;
+    baseline.set_structural_growth_enabled(false);
+    baseline.set_autonomous_exploration_enabled(false);
+    auto candidates = alternative_inputs(baseline, original);
+    candidates.insert(candidates.begin(), original);
+    for (const auto candidate : candidates) {
+        const auto edge = baseline.network().synapse(candidate);
+        const bool direct = edge.weight == 2 &&
+            edge.effect == eve::SynapticEffect::excitatory &&
+            c1_selected_direct_function(baseline, candidate);
+        const auto prefix = [&] {
+            out << population << ',' << phase << ',' << task << ','
+                << b511_assignment(inverse) << ',' << neurons << ',' << seed << ','
+                << original << ',' << trajectory << ',' << experience << ','
+                << candidate << ',' << (candidate == original ? "original" : "other_input")
+                << ',' << edge.weight << ',' << direct << ',';
+        };
+        if (!direct) {
+            prefix();
+            out << "ineligible,,,,,,,,,,,\n";
+            continue;
+        }
+        const auto functional_inputs = [candidate](const eve::bios::Runtime& copy) {
+            std::set<eve::SynapseId> found;
+            for (const auto other : alternative_inputs(copy, candidate))
+                if (isolated_input_activates_target(copy, candidate, other))
+                    found.insert(other);
+            return found;
+        };
+        const auto before = functional_inputs(baseline);
+        std::string reference_trace;
+        std::uint64_t reference_after = 0;
+        const auto original_fingerprint = baseline.state_fingerprint();
+        const auto trial = c1_task_for_episode(task, 16 + experience);
+        // Keep the alternate set fixed from the untreated snapshot.
+        const int worlds = experience == 128 && !before.empty() ? 6 : 4;
+        // Nonmonotone cases from 046; fixed before examining traces.
+        constexpr std::array<std::pair<std::uint64_t, eve::SynapseId>, 6> trace_cases{{
+            {120348, 1}, {141334, 1}, {315527, 0}, {545489, 0}, {596313, 0}, {795499, 0}}};
+        const bool capture = outputs.checkpoint_motor.is_open() && experience == 128 &&
+            std::string(trajectory) == "W1" &&
+            std::find(trace_cases.begin(), trace_cases.end(), std::make_pair(seed, candidate))
+                != trace_cases.end();
+        const bool mask_probe = capture && outputs.checkpoint_motor_outcome.is_open();
+        if (mask_probe && worlds != 6) throw std::runtime_error("missing archive controls");
+        std::string attenuated_trace;
+        std::uint64_t attenuated_after = 0;
+        for (int world = 0; world < (mask_probe ? 8 : worlds); ++world) {
+            auto copy = baseline;
+            if (copy.state_fingerprint() != original_fingerprint)
+                throw std::runtime_error("non-identical checkpoint copy");
+            if (world == 1) copy.set_experimental_synapse_weight(candidate, 2);
+            if (world == 2 || world == 5 || world >= 6) copy.set_experimental_synapse_weight(candidate, 1);
+            if (world == 3) copy.set_experimental_synapse_weight(candidate, 0);
+            if (world == 4 || world == 5)
+                for (const auto id : before) copy.set_experimental_synapse_weight(id, 0);
+            if (world == 1 && copy.state_fingerprint() != original_fingerprint)
+                throw std::runtime_error("sham altered the checkpoint state");
+            const bool after_direct = c1_selected_direct_function(copy, candidate);
+            const auto after = functional_inputs(copy);
+            const bool valid = copy.network().validate();
+            auto& motor = outputs.checkpoint_motor;
+            const auto time_origin = copy.simulated_time();
+            const auto event_prefix = [&](const char* kind, const std::uint8_t stage,
+                                          const auto& event, const eve::NeuronId neuron) {
+                motor << seed << ',' << candidate << ',' << world << ',' << kind << ','
+                    << static_cast<int>(stage) << ',' << event.simulated_time - time_origin << ','
+                    << event.event_index << ',' << neuron;
+            };
+            const auto relevant = [&](const eve::NeuronId n) {
+                return n == circuit.base.motors[0] || n == circuit.base.motors[1] ||
+                    n == edge.receiver;
+            };
+            std::function<void(std::uint8_t, const eve::bios::FireObservation&)> fires;
+            std::function<void(std::uint8_t, const eve::bios::ImpulseObservation&)> impulses;
+            if (capture) {
+                fires = [&](const std::uint8_t stage, const eve::bios::FireObservation& event) {
+                    if (!relevant(event.neuron)) return;
+                    event_prefix(event.neuron == circuit.base.motors[0] ? "fire_A" :
+                        event.neuron == circuit.base.motors[1] ? "fire_B" : "fire_receiver",
+                        stage, event, event.neuron);
+                    motor << ",,,,,,,,,,,,\n";
+                };
+                impulses = [&](const std::uint8_t stage, const eve::bios::ImpulseObservation& event) {
+                    if (!relevant(event.receiver)) return;
+                    event_prefix("input", stage, event, event.receiver);
+                    motor << ',' << event.synapse << ',' << event.sender << ',' << event.applied_weight
+                        << ',' << event.batch_position << ',' << event.simultaneous_synapses.size()
+                        << ',' << event.net_input << ',' << event.membrane_before << ',' << event.membrane_at_decision
+                        << ',' << event.firing_threshold << ',' << event.refractory_at_decision
+                        << ',' << event.receiver_fired << ',' << event.feedback_context << '\n';
+                };
+            }
+            std::function<void(eve::bios::Runtime&, bool)> gate;
+            if (world >= 6) {
+                // Both new arms alter only the preregistered input during response.
+                // World 6 writes its existing weight; world 7 temporarily masks it.
+                const eve::SynapseId second = candidate == 0 ? 2 : 3;
+                const auto input = copy.network().synapse(second);
+                const auto pattern = b511_pattern(trial, false, inverse);
+                if (input.weight != 1 || input.receiver != edge.receiver ||
+                    input.sender != circuit.elements[pattern.second])
+                    throw std::runtime_error("predeclared phase-1 input not present");
+                gate = [second, weight = input.weight, world](eve::bios::Runtime& active, bool entering) {
+                    const auto snapshot = active.state_fingerprint();
+                    active.set_experimental_synapse_weight(second, entering && world == 7 ? 0 : weight);
+                    if (world == 6 && active.state_fingerprint() != snapshot)
+                        throw std::runtime_error("phase-1 sham changed the state");
+                };
+            }
+            std::ostringstream trace;
+            copy.set_trace_stream(&trace);
+            const auto row = b511_episode(copy, circuit, b511_pattern(trial, false, inverse),
+                static_cast<std::uint8_t>((seed + 16 + experience) & 1U), false, true, kB511ElementGap, {}, fires, impulses, gate);
+            copy.set_trace_stream(nullptr);
+            if (world == 0) {
+                reference_trace = trace.str();
+                reference_after = copy.state_fingerprint();
+            }
+            if (world == 1 && (reference_trace.empty() || trace.str() != reference_trace
+                    || copy.state_fingerprint() != reference_after))
+                throw std::runtime_error("non-identical matched checkpoint sham");
+            if (!valid || !copy.network().validate())
+                throw std::runtime_error("invalid matched checkpoint");
+            if (mask_probe && world == 2) {
+                attenuated_trace = trace.str();
+                attenuated_after = copy.state_fingerprint();
+            }
+            if (world == 6 && (attenuated_trace.empty() ||
+                trace.str() != attenuated_trace || copy.state_fingerprint() != attenuated_after))
+                throw std::runtime_error("phase-1 sham differs from weight-1 reference");
+            if (mask_probe)
+                outputs.checkpoint_motor_outcome << seed << ',' << candidate << ',' << world << ','
+                    << row.response_a << ',' << row.response_b << ',' << row.explored << ','
+                    << row.exploration_a << ',' << row.exploration_b << ',' << action_name(row)
+                    << ',' << row.correct << ',' << (world == 6) << '\n';
+            if (world >= 6) continue;
+            std::size_t active = 0;
+            for (const auto id : after) active += row.active_synapses.count(id);
+            prefix();
+            out << std::array<const char*, 6>{"baseline","sham_2","attenuate_1","ablate_0",
+                           "alternatives_0","attenuate_1_alternatives_0"}[static_cast<std::size_t>(world)]
+                << ',' << direct << ',' << after_direct << ',' << action_name(row)
+                << ',' << row.correct << ',' << row.active_neurons.count(edge.receiver)
+                << ',' << active << ',' << before.size() << ',' << after.size()
+                << ',' << (before != after) << ',' << (world < 2) << ',' << valid << '\n';
+        }
+    }
+}
+
 struct LongTermResult {
     bool retained_after_one{};
     bool reemerged{};
@@ -1074,6 +1349,8 @@ LongTermResult run_long_term(
     const bool substitution_precritical = write_k2_checkpoint(
         outputs, population, phase, task, inverse, neurons, seed, selected,
         natural, circuit, 0, "pre_critical", k2_histories, false);
+    write_c2_matched_checkpoint(outputs, population, phase, task, inverse, neurons,
+        seed, selected, "W0", 0, natural, circuit);
     for (std::uint32_t experience = 1; experience <= 256; ++experience) {
         const auto selected_task = c1_task_for_episode(task, 15 + experience);
         const auto natural_row = b511_episode(
@@ -1111,6 +1388,12 @@ LongTermResult run_long_term(
                 outputs, population, phase, task, inverse, neurons, seed,
                 selected, natural, circuit, experience, reason, k2_histories,
                 substitution_precritical));
+        }
+        if (experience == 1 || experience == 32 || experience == 128 || experience == 256) {
+            write_c2_matched_checkpoint(outputs, population, phase, task, inverse, neurons,
+                seed, selected, "W0", experience, natural, circuit);
+            write_c2_matched_checkpoint(outputs, population, phase, task, inverse, neurons,
+                seed, selected, "W1", experience, omitted, circuit);
         }
         if (experience == kC1Horizons[checkpoint + 1]) {
             ++checkpoint;
@@ -1176,6 +1459,11 @@ TrialSummary run_c1_trial(
     auto runtime = c1_runtime(neurons, seed, circuit);
     const auto contract = protection_for(neurons, circuit);
     const auto structural_baseline = runtime.network().synapse_count();
+    if (outputs.fresh_baselines.is_open() && !historical) {
+        outputs.fresh_baselines << seed << ',' << neurons << ','
+            << structural_baseline << ',' << runtime.config().firing_threshold
+            << ',' << runtime.config().plasticity_maximum_weight << '\n';
+    }
     std::uint32_t known_synapses = structural_baseline;
     std::vector<ConnectionHistory> histories;
     std::uint64_t correct = 0;
@@ -1183,6 +1471,72 @@ TrialSummary run_c1_trial(
     for (std::uint32_t episode = 0; episode < 16; ++episode) {
         const auto selected_task = c1_task_for_episode(task, episode);
         std::vector<eve::bios::PlasticityObservation> observations;
+        if (outputs.fresh_trace_formations.is_open() && !historical) {
+            runtime.set_eligibility_formation_observer(
+                [&](const std::uint64_t event, const std::uint64_t time,
+                    const eve::NeuronId receiver, const bool feedback,
+                    const std::vector<eve::SynapseId>& inputs,
+                    const eve::brainstem::EligibilityResult& selection) {
+                    const auto memory = runtime.network().local_event_memory(receiver);
+                    std::vector<eve::SynapseId> active;
+                    for (const auto id : memory)
+                        if (runtime.network().synapse(id).activity_count != 0)
+                            active.push_back(id);
+                    outputs.fresh_trace_formations << seed << ',' << episode << ','
+                        << event << ',' << time << ',' << receiver << ','
+                        << selection.generation << ',' << feedback << ','
+                        << runtime.config().eligibility_candidate_capacity << ','
+                        << join_ids(inputs) << ',' << join_ids(memory) << ','
+                        << join_ids(active) << ',' << join_ids(selection.candidates)
+                        << '\n';
+                });
+        }
+        if (outputs.fresh_trace_removals.is_open() && !historical) {
+            runtime.set_eligibility_removal_observer(
+                [&](const std::uint64_t event, const std::uint64_t time,
+                    const eve::NeuronId receiver, const std::uint64_t generation,
+                    const eve::bios::Runtime::EligibilityRemoval kind) {
+                    const bool expired = kind == eve::bios::Runtime::EligibilityRemoval::expiry;
+                    outputs.fresh_trace_removals << seed << ',' << episode << ','
+                        << event << ',' << time << ',' << receiver << ','
+                        << generation << ',' << (expired ? "expired" : "consumed") << '\n';
+                });
+        }
+        if (outputs.fresh_receipts.is_open() && !historical) {
+            runtime.set_modulation_receipt_observer(
+                [&](const std::uint64_t event, const std::uint64_t time,
+                    const eve::NeuronId receiver, const std::int8_t polarity,
+                    const eve::SynapseId contact) {
+                if (polarity != 1) return;
+                for (const auto id : runtime.network().incoming_synapses(receiver)) {
+                    if (id < structural_baseline) continue;
+                    const auto& edge = runtime.network().synapse(id);
+                    if (edge.weight != 1) continue;
+                    outputs.fresh_receipts << seed << ',' << episode << ','
+                        << event << ',' << time << ',' << receiver << ','
+                        << contact << ',' << id << ',' << effect_name(edge.effect)
+                        << '\n';
+                    if (!outputs.fresh_trace_snapshots.is_open()) continue;
+                    const auto records = runtime.network().eligibility_records(receiver);
+                    const auto prefix = [&] {
+                        outputs.fresh_trace_snapshots << seed << ',' << episode << ','
+                            << event << ',' << time << ',' << receiver << ','
+                            << id << ',' << records.size();
+                    };
+                    if (records.empty()) {
+                        prefix();
+                        outputs.fresh_trace_snapshots << ",,,,\n";
+                    }
+                    for (const auto& record : records) {
+                        prefix();
+                        outputs.fresh_trace_snapshots << ',' << record.generation << ','
+                            << record.expires_at << ',' << record.feedback_origin << ','
+                            << (std::find(record.candidates.begin(), record.candidates.end(), id)
+                                != record.candidates.end()) << '\n';
+                    }
+                }
+            });
+        }
         runtime.set_plasticity_observer(
             [&](const eve::bios::PlasticityObservation& observation) {
                 observations.push_back(observation);
@@ -1190,10 +1544,39 @@ TrialSummary run_c1_trial(
         const std::int32_t selected_before = historical && *historical <
             runtime.network().synapse_count()
             ? runtime.network().synapse(*historical).weight : -1;
+        std::function<void(std::uint8_t, const eve::bios::FireObservation&)> fire_tap;
+        std::function<void(std::uint8_t, const eve::bios::ImpulseObservation&)> impulse_tap;
+        if (outputs.fresh_phase_events.is_open() && !historical) {
+            fire_tap = [&](std::uint8_t, const eve::bios::FireObservation& fire) {
+                outputs.fresh_phase_events << seed << ',' << episode << ','
+                    << fire.event_index << ',' << fire.simulated_time << ",fire,"
+                    << fire.neuron << ",,," << join_ids(runtime.network().outgoing_synapses(fire.neuron))
+                    << '\n';
+            };
+            impulse_tap = [&](std::uint8_t, const eve::bios::ImpulseObservation& input) {
+                outputs.fresh_phase_events << seed << ',' << episode << ','
+                    << input.event_index << ',' << input.simulated_time << ",impulse,"
+                    << input.receiver << ',' << input.sender << ',' << input.synapse
+                    << ",\n";
+            };
+            runtime.set_phase_reset_observer(
+                [&](const std::uint64_t index, const std::uint64_t time,
+                    const eve::NeuronId receiver, const bool post_fire) {
+                    outputs.fresh_phase_events << seed << ',' << episode << ','
+                        << index << ',' << time << ','
+                        << (post_fire ? "post_fire_reset" : "phase_limit_reset")
+                        << ',' << receiver << ",,,\n";
+                });
+        }
         const auto row = b511_episode(
             runtime, circuit, b511_pattern(selected_task, false, inverse),
             static_cast<std::uint8_t>((seed + episode) & 1U),
-            c1_learning_enabled(task, episode));
+            c1_learning_enabled(task, episode), true, kB511ElementGap, {},
+            fire_tap, impulse_tap);
+        runtime.set_phase_reset_observer({});
+        runtime.set_modulation_receipt_observer({});
+        runtime.set_eligibility_removal_observer({});
+        runtime.set_eligibility_formation_observer({});
         correct += row.correct;
         for (eve::SynapseId id = known_synapses;
              id < runtime.network().synapse_count(); ++id) {
@@ -1247,6 +1630,19 @@ TrialSummary run_c1_trial(
         for (const auto& observation : observations) {
             const bool historical_exists = historical &&
                 *historical < runtime.network().synapse_count();
+            if (outputs.fresh_candidates.is_open() && !historical &&
+                observation.candidate >= structural_baseline &&
+                observation.modulation_polarity == 1) {
+                outputs.fresh_candidates << seed << ',' << episode << ','
+                    << observation.event_index << ',' << observation.simulated_time
+                    << ',' << observation.receiver << ',' << observation.candidate
+                    << ',' << effect_name(observation.candidate_effect) << ','
+                    << observation.eligibility_generation << ','
+                    << static_cast<int>(observation.local_polarity) << ','
+                    << observation.weight_before << ',' << observation.proposed_weight
+                    << ',' << observation.weight_after << ','
+                    << write_outcome_name(observation.write_outcome) << '\n';
+            }
             const bool prospective_growth_change = !historical &&
                 observation.candidate >= structural_baseline &&
                 observation.changed;
@@ -1426,6 +1822,75 @@ void write_persistence(const std::filesystem::path& output) {
         << restored.network().validate() << '\n';
 }
 
+void write_c2_exploration_control(const std::filesystem::path& output) {
+    std::filesystem::create_directories(output);
+    std::ofstream out(output / "c2-exploration-control.csv");
+    if (!out) throw std::runtime_error("could not write C.2 exploration control");
+    out << "target,second,exploration_allowed,arm,applications,applied,"
+        "before,decision,threshold,refractory,early_a,early_b,response_a,response_b,"
+        "explored,exploration_a,exploration_b,correct\n";
+    for (unsigned target = 0; target < 2; ++target) {
+        for (const int second : {0, 1, 2}) {
+            B511Circuit circuit;
+            auto base = c1_runtime(32, 2900051, circuit);
+            base.set_structural_growth_enabled(false);
+            base.set_autonomous_exploration_enabled(false);
+            base.set_experimental_plasticity_writes_suppressed(true);
+            const auto pattern = b511_pattern(B511Task::a, false, target != 0);
+            for (const auto edge : circuit.element_synapses)
+                base.set_experimental_synapse_weight(edge, 0);
+            const auto first_edge = circuit.element_synapses[pattern.first * 2 + target];
+            const auto second_edge = circuit.element_synapses[pattern.second * 2 + target];
+            base.set_experimental_synapse_weight(first_edge, 1);
+            base.set_experimental_synapse_weight(second_edge, second);
+            for (const bool explore : {false, true}) {
+                std::string reference_trace;
+                std::uint64_t reference_after = 0;
+                for (unsigned arm = 0; arm < 3; ++arm) {
+                    auto copy = base;
+                    if (copy.state_fingerprint() != base.state_fingerprint())
+                        throw std::runtime_error("non-identical synthetic copy");
+                    std::ostringstream trace;
+                    copy.set_trace_stream(&trace);
+                    unsigned observed = 0;
+                    std::int64_t applied = -99, before = -99, decision = -99, threshold = -99;
+                    bool refractory = false;
+                    std::function<void(eve::bios::Runtime&, bool)> gate;
+                    if (arm > 0) gate = [second_edge, second, arm](eve::bios::Runtime& r, bool entering) {
+                        r.set_experimental_synapse_weight(second_edge, entering && arm == 2 ? 0 : second);
+                    };
+                    const auto row = b511_episode(copy, circuit, pattern, 0, false, explore, kB511ElementGap,
+                        {}, {}, [&](const std::uint8_t phase, const eve::bios::ImpulseObservation& e) {
+                            if (phase != 1 || e.synapse != second_edge) return;
+                            ++observed;
+                            applied = e.applied_weight;
+                            before = e.membrane_before;
+                            decision = e.membrane_at_decision;
+                            threshold = e.firing_threshold;
+                            refractory = e.refractory_at_decision;
+                        }, gate);
+                    copy.set_trace_stream(nullptr);
+                    if (arm == 0) {
+                        reference_trace = trace.str();
+                        reference_after = copy.state_fingerprint();
+                    }
+                    if ((arm == 1 || second == 0) && (reference_trace != trace.str() ||
+                            reference_after != copy.state_fingerprint()))
+                        throw std::runtime_error("synthetic control altered trace or state");
+                    if (copy.network().synapse(second_edge).weight != second || !copy.network().validate())
+                        throw std::runtime_error("synthetic mask did not restore the network");
+                    out << target << ',' << second << ',' << explore << ','
+                        << std::array<const char*, 3>{"untouched", "sham", "mask"}[arm] << ','
+                        << observed << ',' << applied << ',' << before << ',' << decision << ','
+                        << threshold << ',' << refractory << ',' << row.early_a << ',' << row.early_b
+                        << ',' << row.response_a << ',' << row.response_b << ',' << row.explored
+                        << ',' << row.exploration_a << ',' << row.exploration_b << ',' << row.correct << '\n';
+                }
+            }
+        }
+    }
+}
+
 }  // namespace
 
 #ifndef EVE_RESEARCH_STAGE_C1_EMBEDDED
@@ -1434,6 +1899,10 @@ int main(int argc, char** argv) {
     const std::filesystem::path output = argc > 1
         ? std::filesystem::path(argv[1])
         : std::filesystem::path("research/results/c1/method-correction");
+    if (argc == 3 && std::string(argv[2]) == "exploration-control") {
+        write_c2_exploration_control(output);
+        return 0;
+    }
     const std::uint32_t samples = argc > 2
         ? static_cast<std::uint32_t>(std::stoul(argv[2])) : kSeeds;
     const std::string phase_filter = argc > 3 ? argv[3] : "both";
@@ -1452,7 +1921,91 @@ int main(int argc, char** argv) {
     std::filesystem::create_directories(output);
     const auto additional = output / "additional-probes";
     std::filesystem::create_directories(additional);
-    C1Outputs outputs(output, additional);
+    const bool cohort_probe = argc > 7 && std::string(argv[7]) == "motor-cohort";
+    const bool fresh_phase = argc > 7 && std::string(argv[7]) == "fresh-phase-audit";
+    const bool fresh_formation = fresh_phase ||
+        (argc > 7 && std::string(argv[7]) == "fresh-trace-formation-audit");
+    const bool fresh_trace = fresh_formation ||
+        (argc > 7 && std::string(argv[7]) == "fresh-trace-audit");
+    const bool fresh_audit = fresh_trace ||
+        (argc > 7 && std::string(argv[7]) == "fresh-modulation-audit");
+    const bool fresh_screen = fresh_audit ||
+        (argc > 7 && std::string(argv[7]) == "fresh-motor-screen");
+    const bool mask_probe = argc > 7 && std::string(argv[7]) == "matched-motor-mask";
+    const bool motor_probe = mask_probe || (argc > 7 && std::string(argv[7]) == "matched-motor");
+    const bool checkpoint_probe = motor_probe || (argc > 7 && std::string(argv[7]) == "matched-checkpoints");
+    C1Outputs outputs(output, additional, checkpoint_probe);
+    if (fresh_screen) {
+        outputs.fresh_motor_screen.open(additional / "c2-fresh-motor-screen.csv");
+        if (!outputs.fresh_motor_screen) throw std::runtime_error("could not write C.2 fresh screen");
+        outputs.fresh_motor_screen << "seed,original,target,first,first_weight,first_effect,"
+            "second,second_weight,second_effect,eligible\n";
+    }
+    if (fresh_audit) {
+        outputs.fresh_baselines.open(additional / "c2-fresh-baselines.csv");
+        outputs.fresh_receipts.open(additional / "c2-fresh-w1-receipts.csv");
+        outputs.fresh_candidates.open(additional / "c2-fresh-positive-candidates.csv");
+        if (!outputs.fresh_baselines || !outputs.fresh_receipts || !outputs.fresh_candidates)
+            throw std::runtime_error("could not write C.2 modulation audit");
+        outputs.fresh_baselines << "seed,neurons,initial_edges,firing_threshold,plasticity_maximum_weight\n";
+        outputs.fresh_receipts << "seed,episode,event_index,time,receiver,contact,candidate,effect\n";
+        outputs.fresh_candidates << "seed,episode,event_index,time,receiver,candidate,effect,"
+            "generation,local_polarity,weight_before,proposed_weight,weight_after,outcome\n";
+    }
+    if (fresh_trace) {
+        outputs.fresh_trace_snapshots.open(additional / "c2-fresh-trace-snapshots.csv");
+        outputs.fresh_trace_removals.open(additional / "c2-fresh-trace-removals.csv");
+        if (!outputs.fresh_trace_snapshots || !outputs.fresh_trace_removals)
+            throw std::runtime_error("could not write C.2 eligibility trace audit");
+        outputs.fresh_trace_snapshots << "seed,episode,event_index,time,receiver,candidate,"
+            "record_count,generation,expires_at,feedback_origin,includes_candidate\n";
+        outputs.fresh_trace_removals << "seed,episode,event_index,time,receiver,generation,reason\n";
+    }
+    if (fresh_formation) {
+        outputs.fresh_trace_formations.open(additional / "c2-fresh-trace-formations.csv");
+        if (!outputs.fresh_trace_formations)
+            throw std::runtime_error("could not write C.2 eligibility formation audit");
+        outputs.fresh_trace_formations << "seed,episode,event_index,time,receiver,generation,"
+            "feedback_origin,candidate_capacity,trigger_inputs,recent_memory,active_in_memory,selected\n";
+    }
+    if (fresh_phase) {
+        outputs.fresh_phase_events.open(additional / "c2-fresh-phase-events.csv");
+        if (!outputs.fresh_phase_events)
+            throw std::runtime_error("could not write C.2 phase audit");
+        outputs.fresh_phase_events << "seed,episode,event_index,time,kind,neuron,sender,synapse,outgoing\n";
+    }
+    if (cohort_probe) {
+        outputs.motor_cohort.open(additional / "c2-motor-cohort.csv");
+        if (!outputs.motor_cohort) throw std::runtime_error("could not write C.2 motor cohort");
+        outputs.motor_cohort << "seed,target,arm,first,second,target_a,applications,applied,"
+            "potential,threshold,early_a,early_b,response_a,response_b,explored,"
+            "exploration_a,exploration_b,correct\n";
+    }
+    if (mask_probe) {
+        outputs.checkpoint_motor_outcome.open(additional / "c2-motor-mask-outcome.csv");
+        if (!outputs.checkpoint_motor_outcome) throw std::runtime_error("could not write mask outcomes");
+        outputs.checkpoint_motor_outcome << "seed,candidate,world,response_a,response_b,explored,"
+            "exploration_a,exploration_b,action,correct,sham_trace_verified\n";
+    }
+    if (motor_probe) {
+        outputs.checkpoint_motor.open(additional / "c2-matched-motor.csv");
+        if (!outputs.checkpoint_motor) throw std::runtime_error("could not write C.2 motor trace");
+        outputs.checkpoint_motor << "seed,candidate,world,kind,episode_phase,time,event,neuron,"
+            "synapse,sender,weight,batch_position,batch_size,net_input,membrane_before,"
+            "decision_membrane,threshold,refractory,fired,feedback\n";
+    }
+    std::set<std::uint64_t> replay_seeds;
+    if (argc > 8) {
+        if (!checkpoint_probe && !cohort_probe && !fresh_screen)
+            throw std::invalid_argument("seed replay is limited to the checkpoint probes");
+        std::ifstream manifest(argv[8]);
+        std::uint64_t seed = 0;
+        while (manifest >> seed) replay_seeds.insert(seed);
+        if (!manifest.eof() || replay_seeds.empty())
+            throw std::invalid_argument("invalid checkpoint seed manifest");
+    }
+    std::set<std::uint64_t> seen_replay_seeds;
+
 
     std::ofstream protocol(output / "preregistered-protocol.csv");
     protocol << "field,value\n"
@@ -1487,6 +2040,8 @@ int main(int argc, char** argv) {
     std::uint64_t historical_reproduced = 0;
     if (include_historical) {
         for (const auto& item : kHistoricalCases) {
+            if (!replay_seeds.empty() && !replay_seeds.count(item.seed)) continue;
+            if (!replay_seeds.empty()) seen_replay_seeds.insert(item.seed);
             const auto summary = run_c1_trial(
                 outputs, "historical", item.phase, item.task, item.inverse,
                 item.neurons, item.seed, item.synapse);
@@ -1505,8 +2060,11 @@ int main(int argc, char** argv) {
                 for (const auto neurons : kSizes) {
                     for (std::uint32_t sample = 0; sample < samples; ++sample) {
                         const auto seed = phase_row.second +
+                            (fresh_screen ? 2000000ULL : 0ULL) +
                             task_index * 10000ULL + inverse * 5000ULL +
                             neurons * 10ULL + sample;
+                        if (!replay_seeds.empty() && !replay_seeds.count(seed)) continue;
+                        if (!replay_seeds.empty()) seen_replay_seeds.insert(seed);
                         const auto summary = run_c1_trial(
                             outputs, "prospective", phase_row.first,
                             kTasks[task_index], inverse, neurons, seed,
@@ -1521,6 +2079,8 @@ int main(int argc, char** argv) {
         }
     }
 
+    if (seen_replay_seeds != replay_seeds)
+        throw std::runtime_error("requested checkpoint seed was outside the selected replay shard");
     write_bootstrap(output, groups);
     write_persistence(output);
 
@@ -1571,9 +2131,14 @@ int main(int argc, char** argv) {
     rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
     std::ofstream resources(output / "resources.csv");
-    const std::uint32_t phase_count = phase_filter == "both" ? 2U : 1U;
-    const auto prospective_trials = phase_count * 2ULL * kSizes.size() *
-        samples * (task_end - task_begin);
+    std::size_t prospective_trials = 0;
+    for (const auto& [group, rows] : groups)
+        if (group.rfind("historical:", 0) != 0) prospective_trials += rows.size();
+    const auto historical_expected = !include_historical ? 0U :
+        static_cast<unsigned>(std::count_if(kHistoricalCases.begin(), kHistoricalCases.end(),
+            [&replay_seeds](const auto& row) {
+                return replay_seeds.empty() || replay_seeds.count(row.seed) != 0;
+            }));
     resources << "metric,value\nwall_seconds," << std::setprecision(10) << wall
         << "\npeak_rss_kib," << usage.ru_maxrss
         << "\nprospective_trials," << prospective_trials
@@ -1600,12 +2165,12 @@ int main(int argc, char** argv) {
         "S4_d16,no,disabled,experimental_variant_unchanged\n";
 
     std::cout << "C.1 complete historical=" << historical_reproduced
-              << "/19 prospective_trials="
+              << "/" << historical_expected << " prospective_trials="
               << prospective_trials
               << " grown=" << prospective_grown
               << " functional=" << prospective_functional
               << " retained=" << prospective_retained
               << " reemerged=" << prospective_reemerged << '\n';
-    return !include_historical || historical_reproduced == 19 ? 0 : 1;
+    return historical_reproduced == historical_expected ? 0 : 1;
 }
 #endif

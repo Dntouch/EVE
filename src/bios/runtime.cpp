@@ -540,6 +540,9 @@ brainstem::ImpulseBatchResult Runtime::process_simultaneous_impulses(
     auto batch = brainstem_.receive_impulse_batch(
         network_, canonical, config_, &rng_);
     ++metrics_.simultaneous_input_batches;
+    if (phase_reset_observer_ && batch.phase_completed &&
+        !(batch.fired && config_.eligibility_selection == EligibilitySelection::active_phase))
+        phase_reset_observer_(metrics_.processed_events, simulated_time_, receiver, false);
 
     brainstem::EligibilityResult eligibility;
     if (batch.fired && config_.eligibility_selection != EligibilitySelection::none) {
@@ -553,6 +556,9 @@ brainstem::ImpulseBatchResult Runtime::process_simultaneous_impulses(
         eligibility = brainstem_.create_eligibility(
             network_, receiver, simulated_time_ + duration, config_, false);
         if (eligibility.created) {
+            if (eligibility_formation_observer_)
+                eligibility_formation_observer_(metrics_.processed_events, simulated_time_,
+                                                receiver, false, canonical, eligibility);
             ++metrics_.eligibility_decisions;
             metrics_.eligibility_candidates += eligibility.candidates.size();
             metrics_.eligibility_positive_candidates += eligibility.positive_candidates;
@@ -617,6 +623,8 @@ brainstem::ImpulseBatchResult Runtime::process_simultaneous_impulses(
     if (batch.fired && config_.eligibility_selection ==
                            EligibilitySelection::active_phase) {
         network_.reset_incoming_activity(receiver);
+        if (phase_reset_observer_)
+            phase_reset_observer_(metrics_.processed_events, simulated_time_, receiver, true);
     }
     if (batch.fired) {
         enqueue_event(EventKind::fire, receiver, simulated_time_);
@@ -1257,6 +1265,22 @@ void Runtime::set_recovery_observer(RecoveryObserver observer) {
 void Runtime::set_subthreshold_relaxation_observer(
     SubthresholdRelaxationObserver observer) {
     subthreshold_relaxation_observer_ = std::move(observer);
+}
+
+void Runtime::set_phase_reset_observer(PhaseResetObserver observer) {
+    phase_reset_observer_ = std::move(observer);
+}
+
+void Runtime::set_eligibility_formation_observer(EligibilityFormationObserver observer) {
+    eligibility_formation_observer_ = std::move(observer);
+}
+
+void Runtime::set_eligibility_removal_observer(EligibilityRemovalObserver observer) {
+    eligibility_removal_observer_ = std::move(observer);
+}
+
+void Runtime::set_modulation_receipt_observer(ModulationReceiptObserver observer) {
+    modulation_receipt_observer_ = std::move(observer);
 }
 
 void Runtime::set_plasticity_observer(PlasticityObserver observer) {
@@ -2645,6 +2669,10 @@ void Runtime::create_local_plasticity_trace(
 void Runtime::apply_local_modulation(
     const NeuronId neuron, const std::int8_t polarity,
     const SynapseId modulation_synapse) {
+    if (modulation_receipt_observer_) {
+        modulation_receipt_observer_(metrics_.processed_events, simulated_time_,
+                                     neuron, polarity, modulation_synapse);
+    }
     const auto records = network_.eligibility_records(neuron);
     std::vector<std::uint64_t> consumed;
     bool has_eligible_trace = false;
@@ -2807,6 +2835,9 @@ void Runtime::apply_local_modulation(
     for (const auto generation : consumed) {
         if (network_.expire_eligibility(neuron, generation)) {
             ++metrics_.plasticity_consumed_traces;
+            if (eligibility_removal_observer_)
+                eligibility_removal_observer_(metrics_.processed_events, simulated_time_,
+                                              neuron, generation, EligibilityRemoval::consumption);
         }
     }
 }
@@ -3046,6 +3077,9 @@ void Runtime::process_impulse(
     }
     const brainstem::ImpulseResult result =
         brainstem_.receive_impulse(network_, synapse, config_, &rng_);
+    if (phase_reset_observer_ && result.phase_completed &&
+        !(result.fired && config_.eligibility_selection == EligibilitySelection::active_phase))
+        phase_reset_observer_(metrics_.processed_events, simulated_time_, before.receiver, false);
     if (result.effect == SynapticEffect::inhibitory) {
         ++metrics_.inhibitory_impulses;
         metrics_.inhibitory_applied_strength +=
@@ -3072,6 +3106,9 @@ void Runtime::process_impulse(
             network_, before.receiver,
             simulated_time_ + eligibility_trace_duration, config_, feedback_context);
         if (eligibility.created) {
+            if (eligibility_formation_observer_)
+                eligibility_formation_observer_(metrics_.processed_events, simulated_time_,
+                    before.receiver, feedback_context, {synapse}, eligibility);
             ++metrics_.eligibility_decisions;
             metrics_.eligibility_candidates += eligibility.candidates.size();
             metrics_.eligibility_positive_candidates +=
@@ -3114,6 +3151,8 @@ void Runtime::process_impulse(
                             EligibilitySelection::active_phase) {
         // Delimit the next postsynaptic decision locally.  G3 stays intact.
         network_.reset_incoming_activity(before.receiver);
+        if (phase_reset_observer_)
+            phase_reset_observer_(metrics_.processed_events, simulated_time_, before.receiver, true);
     }
 
     if (trace_stream_ != nullptr) {
@@ -3307,6 +3346,9 @@ void Runtime::process_eligibility_expiry(const Event& event) {
     if (brainstem_.expire_eligibility(
             network_, event.target, event.generation)) {
         ++metrics_.processed_eligibility_expiries;
+        if (eligibility_removal_observer_)
+            eligibility_removal_observer_(metrics_.processed_events, simulated_time_,
+                                          event.target, event.generation, EligibilityRemoval::expiry);
     } else {
         ++metrics_.stale_eligibility_expiries;
     }
