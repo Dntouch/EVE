@@ -4,16 +4,24 @@
 #undef EVE_RESEARCH_STAGE_C1_EMBEDDED
 
 int main(int argc, char** argv) {
-    const bool extended = argc == 3 && std::string(argv[1]) == "--motor-inlet-control";
+    const bool extended = (argc == 3 || argc == 4) &&
+        std::string(argv[1]) == "--motor-inlet-control";
     if (argc != 1 && !extended)
-        throw std::invalid_argument("usage: [--motor-inlet-control pre-q.csv]");
-    std::ofstream snapshots;
+        throw std::invalid_argument("usage: [--motor-inlet-control pre-q.csv [q-decisions.csv]]");
+    std::ofstream snapshots, q_decisions;
     if (extended) {
         snapshots.open(argv[2]);
         if (!snapshots) throw std::runtime_error("could not write pre-Q snapshots");
         snapshots << "arm,neuron,membrane,threshold,input_count,refractory,recovery_generation,"
             "recovery_time,relaxation_generation,relaxation_time,incoming_id_weight_activity,"
             "local_events,eligibility_generation,eligibility_count,context_trace_count\n";
+    }
+    if (argc == 4) {
+        q_decisions.open(argv[3]);
+        if (!q_decisions) throw std::runtime_error("could not write Q decisions");
+        q_decisions << "arm,receiver,first_event,time,input_edges,applied_weights,membrane_before,"
+            "excitation,inhibition,net_input,membrane_at_decision,threshold,margin,"
+            "refractory_before,fired,suppressed\n";
     }
     constexpr std::uint64_t seed = 2740322;
     constexpr std::uint32_t case_episode = 8;
@@ -80,6 +88,27 @@ int main(int argc, char** argv) {
             },
             [&](std::uint8_t phase, const eve::bios::ImpulseObservation& e) {
                 if (e.receiver < 4 || e.receiver > 7) return;
+                // Emit one row per receiver-local decision, not one row per delivery.
+                if (q_decisions.is_open() && phase == 1 && e.batch_position == 0) {
+                    if (e.simultaneous_synapses.empty() ||
+                        e.simultaneous_synapses.size() != e.simultaneous_applied_weights.size() ||
+                        e.simultaneous_synapses.front() != e.synapse)
+                        throw std::runtime_error("inconsistent decision observation");
+                    std::ostringstream weights;
+                    bool first = true;
+                    for (const auto weight : e.simultaneous_applied_weights) {
+                        if (!first) weights << ';';
+                        weights << weight;
+                        first = false;
+                    }
+                    q_decisions << arm << ',' << e.receiver << ',' << e.event_index << ','
+                        << e.simulated_time << ',' << join_ids(e.simultaneous_synapses) << ','
+                        << weights.str() << ',' << e.membrane_before << ',' << e.excitatory_contribution
+                        << ',' << e.inhibitory_contribution << ',' << e.net_input << ','
+                        << e.membrane_at_decision << ',' << e.firing_threshold << ','
+                        << e.decision_margin << ',' << e.refractory_before << ','
+                        << e.receiver_fired << ',' << e.firing_suppressed << '\n';
+                }
                 if (e.synapse == intervened && phase < 2) {
                     const auto expected = phase == 0 && mask ? 0 : original_weight;
                     if (e.applied_weight != expected)
