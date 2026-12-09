@@ -255,7 +255,8 @@ B511Episode b511_episode(
     const std::uint32_t gap = kB511ElementGap,
     const std::function<void(eve::bios::Runtime&)>& before_feedback = {},
     const std::function<void(std::uint8_t, const eve::bios::FireObservation&)>& fire_tap = {},
-    const std::function<void(std::uint8_t, const eve::bios::ImpulseObservation&)>& impulse_tap = {}) {
+    const std::function<void(std::uint8_t, const eve::bios::ImpulseObservation&)>& impulse_tap = {},
+    const std::function<void(eve::bios::Runtime&, bool)>& response_gate = {}) {
     B511Episode result;
     result.exploration = exploration;
     const auto before = runtime.metrics();
@@ -285,8 +286,10 @@ B511Episode b511_episode(
     static_cast<void>(runtime.run());
     static_cast<void>(runtime.advance_time_to(first_time + gap));
     phase = 1;
+    if (response_gate) response_gate(runtime, true);
     runtime.enqueue_fire(circuit.elements[pattern.second]);
     static_cast<void>(runtime.run());
+    if (response_gate) response_gate(runtime, false);
     result.explored = allow_exploration &&
         !result.response_a && !result.response_b;
     if (result.explored) {

@@ -68,6 +68,7 @@ struct C1Outputs {
     std::ofstream k2_summary;
     std::ofstream checkpoint_perturbations;
     std::ofstream checkpoint_motor;
+    std::ofstream checkpoint_motor_outcome;
 
     C1Outputs(const std::filesystem::path& output,
               const std::filesystem::path& additional,
@@ -1035,27 +1036,31 @@ void write_c2_matched_checkpoint(
         const auto trial = c1_task_for_episode(task, 16 + experience);
         // Keep the alternate set fixed from the untreated snapshot.
         const int worlds = experience == 128 && !before.empty() ? 6 : 4;
-        for (int world = 0; world < worlds; ++world) {
+        // Nonmonotone cases from 046; fixed before examining traces.
+        constexpr std::array<std::pair<std::uint64_t, eve::SynapseId>, 6> trace_cases{{
+            {120348, 1}, {141334, 1}, {315527, 0}, {545489, 0}, {596313, 0}, {795499, 0}}};
+        const bool capture = outputs.checkpoint_motor.is_open() && experience == 128 &&
+            std::string(trajectory) == "W1" &&
+            std::find(trace_cases.begin(), trace_cases.end(), std::make_pair(seed, candidate))
+                != trace_cases.end();
+        const bool mask_probe = capture && outputs.checkpoint_motor_outcome.is_open();
+        if (mask_probe && worlds != 6) throw std::runtime_error("missing archive controls");
+        std::string attenuated_trace;
+        std::uint64_t attenuated_after = 0;
+        for (int world = 0; world < (mask_probe ? 8 : worlds); ++world) {
             auto copy = baseline;
             if (copy.state_fingerprint() != original_fingerprint)
                 throw std::runtime_error("non-identical checkpoint copy");
             if (world == 1) copy.set_experimental_synapse_weight(candidate, 2);
-            if (world == 2 || world == 5) copy.set_experimental_synapse_weight(candidate, 1);
+            if (world == 2 || world == 5 || world >= 6) copy.set_experimental_synapse_weight(candidate, 1);
             if (world == 3) copy.set_experimental_synapse_weight(candidate, 0);
-            if (world >= 4)
+            if (world == 4 || world == 5)
                 for (const auto id : before) copy.set_experimental_synapse_weight(id, 0);
             if (world == 1 && copy.state_fingerprint() != original_fingerprint)
                 throw std::runtime_error("sham altered the checkpoint state");
             const bool after_direct = c1_selected_direct_function(copy, candidate);
             const auto after = functional_inputs(copy);
             const bool valid = copy.network().validate();
-            // Nonmonotone cases from 046; fixed before examining traces.
-            constexpr std::array<std::pair<std::uint64_t, eve::SynapseId>, 6> trace_cases{{
-                {120348, 1}, {141334, 1}, {315527, 0}, {545489, 0}, {596313, 0}, {795499, 0}}};
-            const bool capture = outputs.checkpoint_motor.is_open() && experience == 128 &&
-                std::string(trajectory) == "W1" &&
-                std::find(trace_cases.begin(), trace_cases.end(), std::make_pair(seed, candidate))
-                    != trace_cases.end();
             auto& motor = outputs.checkpoint_motor;
             const auto time_origin = copy.simulated_time();
             const auto event_prefix = [&](const char* kind, const std::uint8_t stage,
@@ -1088,10 +1093,27 @@ void write_c2_matched_checkpoint(
                         << ',' << event.receiver_fired << ',' << event.feedback_context << '\n';
                 };
             }
+            std::function<void(eve::bios::Runtime&, bool)> gate;
+            if (world >= 6) {
+                // Both new arms alter only the preregistered input during response.
+                // World 6 writes its existing weight; world 7 temporarily masks it.
+                const eve::SynapseId second = candidate == 0 ? 2 : 3;
+                const auto input = copy.network().synapse(second);
+                const auto pattern = b511_pattern(trial, false, inverse);
+                if (input.weight != 1 || input.receiver != edge.receiver ||
+                    input.sender != circuit.elements[pattern.second])
+                    throw std::runtime_error("predeclared phase-1 input not present");
+                gate = [second, weight = input.weight, world](eve::bios::Runtime& active, bool entering) {
+                    const auto snapshot = active.state_fingerprint();
+                    active.set_experimental_synapse_weight(second, entering && world == 7 ? 0 : weight);
+                    if (world == 6 && active.state_fingerprint() != snapshot)
+                        throw std::runtime_error("phase-1 sham changed the state");
+                };
+            }
             std::ostringstream trace;
             copy.set_trace_stream(&trace);
             const auto row = b511_episode(copy, circuit, b511_pattern(trial, false, inverse),
-                static_cast<std::uint8_t>((seed + 16 + experience) & 1U), false, true, kB511ElementGap, {}, fires, impulses);
+                static_cast<std::uint8_t>((seed + 16 + experience) & 1U), false, true, kB511ElementGap, {}, fires, impulses, gate);
             copy.set_trace_stream(nullptr);
             if (world == 0) {
                 reference_trace = trace.str();
@@ -1102,6 +1124,19 @@ void write_c2_matched_checkpoint(
                 throw std::runtime_error("non-identical matched checkpoint sham");
             if (!valid || !copy.network().validate())
                 throw std::runtime_error("invalid matched checkpoint");
+            if (mask_probe && world == 2) {
+                attenuated_trace = trace.str();
+                attenuated_after = copy.state_fingerprint();
+            }
+            if (world == 6 && (attenuated_trace.empty() ||
+                trace.str() != attenuated_trace || copy.state_fingerprint() != attenuated_after))
+                throw std::runtime_error("phase-1 sham differs from weight-1 reference");
+            if (mask_probe)
+                outputs.checkpoint_motor_outcome << seed << ',' << candidate << ',' << world << ','
+                    << row.response_a << ',' << row.response_b << ',' << row.explored << ','
+                    << row.exploration_a << ',' << row.exploration_b << ',' << action_name(row)
+                    << ',' << row.correct << ',' << (world == 6) << '\n';
+            if (world >= 6) continue;
             std::size_t active = 0;
             for (const auto id : after) active += row.active_synapses.count(id);
             prefix();
@@ -1598,9 +1633,16 @@ int main(int argc, char** argv) {
     std::filesystem::create_directories(output);
     const auto additional = output / "additional-probes";
     std::filesystem::create_directories(additional);
-    const bool motor_probe = argc > 7 && std::string(argv[7]) == "matched-motor";
+    const bool mask_probe = argc > 7 && std::string(argv[7]) == "matched-motor-mask";
+    const bool motor_probe = mask_probe || (argc > 7 && std::string(argv[7]) == "matched-motor");
     const bool checkpoint_probe = motor_probe || (argc > 7 && std::string(argv[7]) == "matched-checkpoints");
     C1Outputs outputs(output, additional, checkpoint_probe);
+    if (mask_probe) {
+        outputs.checkpoint_motor_outcome.open(additional / "c2-motor-mask-outcome.csv");
+        if (!outputs.checkpoint_motor_outcome) throw std::runtime_error("could not write mask outcomes");
+        outputs.checkpoint_motor_outcome << "seed,candidate,world,response_a,response_b,explored,"
+            "exploration_a,exploration_b,action,correct,sham_trace_verified\n";
+    }
     if (motor_probe) {
         outputs.checkpoint_motor.open(additional / "c2-matched-motor.csv");
         if (!outputs.checkpoint_motor) throw std::runtime_error("could not write C.2 motor trace");
