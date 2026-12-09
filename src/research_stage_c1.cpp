@@ -69,6 +69,7 @@ struct C1Outputs {
     std::ofstream checkpoint_perturbations;
     std::ofstream checkpoint_motor;
     std::ofstream checkpoint_motor_outcome;
+    std::ofstream motor_cohort;
 
     C1Outputs(const std::filesystem::path& output,
               const std::filesystem::path& additional,
@@ -991,6 +992,72 @@ bool write_k2_checkpoint(
     return any_substitution;
 }
 
+// Cohort membership depends on the archived seed manifest, not the outcome.
+void write_c2_motor_cohort(std::ostream& out, const eve::bios::Runtime& source,
+                           const B511Circuit& circuit, B511Pattern pattern,
+                           const std::uint64_t seed) {
+    auto base = source;
+    base.set_structural_growth_enabled(false);
+    base.set_autonomous_exploration_enabled(false);
+    for (unsigned target = 0; target < 2; ++target) {
+        const auto receiver = circuit.base.decisions[target];
+        const auto first = base.network().find_synapse(circuit.elements[pattern.first], receiver);
+        const auto second = base.network().find_synapse(circuit.elements[pattern.second], receiver);
+        const auto start = [&](const char* arm) { out << seed << ',' << target << ',' << arm; };
+        if (!first || !second || base.network().synapse(*first).weight != 2 ||
+                base.network().synapse(*second).weight != 1 ||
+                base.network().synapse(*first).effect != eve::SynapticEffect::excitatory ||
+                base.network().synapse(*second).effect != eve::SynapticEffect::excitatory) {
+            start("ineligible");
+            out << ",,,,,,,,,,,,,,,\n";
+            continue;
+        }
+        std::string sham_reference;
+        std::uint64_t fingerprint_reference = 0;
+        for (unsigned arm = 0; arm < 4; ++arm) {
+            auto copy = base;
+            if (copy.state_fingerprint() != base.state_fingerprint())
+                throw std::runtime_error("cohort checkpoint copy differs");
+            if (arm > 0) copy.set_experimental_synapse_weight(*first, 1);
+            std::function<void(eve::bios::Runtime&, bool)> gate;
+            if (arm >= 2) gate = [second, arm](eve::bios::Runtime& r, bool entering) {
+                r.set_experimental_synapse_weight(*second, entering && arm == 3 ? 0 : 1);
+            };
+            std::ostringstream trace;
+            copy.set_trace_stream(&trace);
+            unsigned app_count = 0;
+            int applied = -99;
+            std::int64_t potential = -99, threshold = -99;
+            const auto row = b511_episode(copy, circuit, pattern,
+                static_cast<std::uint8_t>(seed & 1U), false, true, kB511ElementGap, {}, {},
+                [&](std::uint8_t phase, const eve::bios::ImpulseObservation& e) {
+                    if (phase != 1 || e.synapse != *second) return;
+                    ++app_count;
+                    applied = e.applied_weight;
+                    potential = e.membrane_at_decision;
+                    threshold = e.firing_threshold;
+                }, gate);
+            copy.set_trace_stream(nullptr);
+            if (arm == 1) {
+                sham_reference = trace.str();
+                fingerprint_reference = copy.state_fingerprint();
+            }
+            if (arm == 2 && (sham_reference != trace.str() ||
+                    fingerprint_reference != copy.state_fingerprint()))
+                throw std::runtime_error("cohort sham altered state or trace");
+            if (copy.network().synapse(*second).weight != 1 || !copy.network().validate())
+                throw std::runtime_error("cohort phase-1 mask failed to restore valid state");
+            start(std::array<const char*, 4>{"baseline2","weight1","sham1","mask1"}[arm]);
+            out << ',' << *first << ',' << *second << ',' << pattern.target_a
+                << ',' << app_count << ',' << applied << ',' << potential << ',' << threshold
+                << ',' << row.early_a << ',' << row.early_b << ',' << row.response_a
+                << ',' << row.response_b << ',' << row.explored
+                << ',' << row.exploration_a << ',' << row.exploration_b
+                << ',' << row.correct << '\n';
+        }
+    }
+}
+
 // Derived diagnostic copies only. Never change the continuing C.1 worlds.
 void write_c2_matched_checkpoint(
     C1Outputs& outputs, const std::string& population, const char* phase,
@@ -998,6 +1065,9 @@ void write_c2_matched_checkpoint(
     const std::uint64_t seed, const eve::SynapseId original,
     const char* trajectory, const std::uint32_t experience,
     const eve::bios::Runtime& source, const B511Circuit& circuit) {
+    if (outputs.motor_cohort.is_open() && experience == 128 && std::string(trajectory) == "W1")
+        write_c2_motor_cohort(outputs.motor_cohort, source, circuit,
+            b511_pattern(c1_task_for_episode(task, 16 + experience), false, inverse), seed);
     auto& out = outputs.checkpoint_perturbations;
     if (!out.is_open()) return;
     auto baseline = source;
@@ -1633,10 +1703,18 @@ int main(int argc, char** argv) {
     std::filesystem::create_directories(output);
     const auto additional = output / "additional-probes";
     std::filesystem::create_directories(additional);
+    const bool cohort_probe = argc > 7 && std::string(argv[7]) == "motor-cohort";
     const bool mask_probe = argc > 7 && std::string(argv[7]) == "matched-motor-mask";
     const bool motor_probe = mask_probe || (argc > 7 && std::string(argv[7]) == "matched-motor");
     const bool checkpoint_probe = motor_probe || (argc > 7 && std::string(argv[7]) == "matched-checkpoints");
     C1Outputs outputs(output, additional, checkpoint_probe);
+    if (cohort_probe) {
+        outputs.motor_cohort.open(additional / "c2-motor-cohort.csv");
+        if (!outputs.motor_cohort) throw std::runtime_error("could not write C.2 motor cohort");
+        outputs.motor_cohort << "seed,target,arm,first,second,target_a,applications,applied,"
+            "potential,threshold,early_a,early_b,response_a,response_b,explored,"
+            "exploration_a,exploration_b,correct\n";
+    }
     if (mask_probe) {
         outputs.checkpoint_motor_outcome.open(additional / "c2-motor-mask-outcome.csv");
         if (!outputs.checkpoint_motor_outcome) throw std::runtime_error("could not write mask outcomes");
@@ -1652,8 +1730,8 @@ int main(int argc, char** argv) {
     }
     std::set<std::uint64_t> replay_seeds;
     if (argc > 8) {
-        if (!checkpoint_probe)
-            throw std::invalid_argument("seed replay is limited to the checkpoint probe");
+        if (!checkpoint_probe && !cohort_probe)
+            throw std::invalid_argument("seed replay is limited to the checkpoint probes");
         std::ifstream manifest(argv[8]);
         std::uint64_t seed = 0;
         while (manifest >> seed) replay_seeds.insert(seed);
