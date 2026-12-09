@@ -4,10 +4,12 @@
 #undef EVE_RESEARCH_STAGE_C1_EMBEDDED
 
 int main(int argc, char** argv) {
-    const bool extended = (argc == 3 || argc == 4) &&
+    const bool rescue = argc == 5 && std::string(argv[4]) == "--relay5-rescue";
+    const bool extended = (argc == 3 || argc == 4 || rescue) &&
         std::string(argv[1]) == "--motor-inlet-control";
     if (argc != 1 && !extended)
-        throw std::invalid_argument("usage: [--motor-inlet-control pre-q.csv [q-decisions.csv]]");
+        throw std::invalid_argument(
+            "usage: [--motor-inlet-control pre-q.csv [q-decisions.csv [--relay5-rescue]]]");
     std::ofstream snapshots, q_decisions;
     if (extended) {
         snapshots.open(argv[2]);
@@ -16,7 +18,7 @@ int main(int argc, char** argv) {
             "recovery_time,relaxation_generation,relaxation_time,incoming_id_weight_activity,"
             "local_events,eligibility_generation,eligibility_count,context_trace_count\n";
     }
-    if (argc == 4) {
+    if (argc >= 4) {
         q_decisions.open(argv[3]);
         if (!q_decisions) throw std::runtime_error("could not write Q decisions");
         q_decisions << "arm,receiver,first_event,time,input_edges,applied_weights,membrane_before,"
@@ -61,11 +63,18 @@ int main(int argc, char** argv) {
         arms.push_back("sham_motor8");
         arms.push_back("mask_motor8");
     }
+    if (rescue) {
+        arms.push_back("sham_relay5");
+        arms.push_back("rescue_relay5");
+    }
+    std::string masked_trace;
+    std::uint64_t masked_state = 0, masked_pre_q_state = 0;
     for (const auto& arm : arms) {
         const auto intervened = (arm == "sham_motor8" || arm == "mask_motor8")
             ? motor_b : candidate;
         const auto original_weight = baseline.network().synapse(intervened).weight;
-        const bool mask = arm == "mask_phase0" || arm == "mask_motor8";
+        const bool relay_probe = arm == "sham_relay5" || arm == "rescue_relay5";
+        const bool mask = arm == "mask_phase0" || arm == "mask_motor8" || relay_probe;
         auto run = baseline;
         std::ostringstream trace;
         run.set_trace_stream(&trace);
@@ -128,6 +137,25 @@ int main(int argc, char** argv) {
                         active.set_experimental_synapse_weight(intervened, original_weight);
                     const auto& net = active.network();
                     before_q = net.synapse(intervened).weight;
+                    if (rescue && (arm == "mask_phase0" || relay_probe)) {
+                        const auto before = active.state_fingerprint();
+                        if (net.neuron(5).membrane_potential != 1)
+                            throw std::runtime_error("masked pre-Q residual membrane differs");
+                        if (arm == "mask_phase0") {
+                            masked_pre_q_state = before;
+                        } else {
+                            if (before != masked_pre_q_state)
+                                throw std::runtime_error("relay probe diverged before probe");
+                            const bool intervene = arm == "rescue_relay5";
+                            active.set_experimental_neuron_membrane(5, intervene ? 0 : 1);
+                            if (intervene == (active.state_fingerprint() == before))
+                                throw std::runtime_error("unexpected state fingerprint after probe");
+                            auto undo = active;
+                            undo.set_experimental_neuron_membrane(5, 1);
+                            if (undo.state_fingerprint() != before)
+                                throw std::runtime_error("restoring membrane did not restore pre-Q state");
+                        }
+                    }
                     if (extended) {
                         for (eve::NeuronId id = 4; id <= 7; ++id) {
                             const auto& n = net.neuron(id);
@@ -163,6 +191,13 @@ int main(int argc, char** argv) {
                 row.explored || row.correct || row.modulation != -1)
                 throw std::runtime_error("natural replay differs from archive");
         }
+        if (rescue && arm == "mask_phase0") {
+            masked_trace = trace.str();
+            masked_state = state;
+        }
+        if (arm == "sham_relay5" &&
+            (trace.str() != masked_trace || state != masked_state))
+            throw std::runtime_error("invalid sham for masked relay state");
         const bool same_trace = trace.str() == natural_trace;
         const bool same_state = state == natural_state;
         if (((arm == "sham" || arm == "sham_motor8") && (!same_trace || !same_state)) ||
