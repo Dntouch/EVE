@@ -5,9 +5,10 @@
 #undef EVE_RESEARCH_STAGE_C1_EMBEDDED
 
 int main(int argc, char** argv) {
-    const bool holdout = argc == 3 && std::string(argv[2]) == "--holdout";
+    const bool order_audit = argc == 3 && std::string(argv[2]) == "--order-audit";
+    const bool holdout = order_audit || (argc == 3 && std::string(argv[2]) == "--holdout");
     if (argc != 2 && !holdout)
-        throw std::invalid_argument("usage: <output directory> [--holdout]");
+        throw std::invalid_argument("usage: <output directory> [--holdout | --order-audit]");
     const std::filesystem::path dir(argv[1]);
     std::filesystem::create_directories(dir);
     std::ofstream train(dir / "training.csv"), probe(dir / "probes.csv");
@@ -15,9 +16,11 @@ int main(int argc, char** argv) {
     train << "seed,task,inverse,arm,growth,autonomous,episode,assigned_explorer,"
         "target,explored,early_a,early_b,response_a,response_b,exploration_a,"
         "exploration_b,correct,feedback,internal_activations,growth_attempts,"
-        "grown,positive_writes,negative_writes\n";
+         "grown,positive_writes,negative_writes"
+        << (order_audit ? ",order,logical_episode,cue" : "") << '\n';
     probe << "seed,task,inverse,arm,growth,autonomous,episodes_trained,state,"
-        "cue,target,early_a,early_b,response_a,response_b,correct\n";
+         "cue,target,early_a,early_b,response_a,response_b,correct"
+        << (order_audit ? ",order" : "") << '\n';
     for (const auto& group : std::array<std::pair<std::uint64_t, const char*>, 2>{{
          {holdout ? 8120320 : 2720320, "P_to_Q_or_R"},
          {holdout ? 8140320 : 2740320, "mixed_A_B"}}}) {
@@ -39,6 +42,10 @@ int main(int argc, char** argv) {
                         balanced[start + cue + 2] = 1U - order;
                     }
                 }
+                std::vector<std::string> orders{"original"};
+                if (order_audit)
+                    orders.insert(orders.end(), {"swap_middle", "swap_last", "reverse_all_pairs"});
+                for (const auto& order : orders)
                 for (const std::string arm : {"archive", "balanced"})
                 for (const bool growth : {true, false})
                 for (const bool autonomous : {true, false}) {
@@ -69,15 +76,21 @@ int main(int argc, char** argv) {
                                     << ',' << (zero ? "membrane_zero" : "native")
                                     << ',' << (cue ? 'R' : 'Q') << ',' << (p.target_a ? 'A' : 'B')
                                     << ',' << row.early_a << ',' << row.early_b << ',' << row.response_a
-                                    << ',' << row.response_b << ',' << row.correct << '\n';
+                                    << ',' << row.response_b << ',' << row.correct;
+                                if (order_audit) probe << ',' << order;
+                                probe << '\n';
                             }
                         }
                     };
                     measure(0);
                     for (std::uint32_t ep = 0; ep < 16; ++ep) {
-                        const auto p = pattern(ep);
-                        const auto choice = arm == "balanced" ? balanced[ep]
-                            : static_cast<std::uint8_t>((seed + ep) & 1U);
+                        const bool swap = order == "reverse_all_pairs" ||
+                            (order == "swap_last" && ep >= 14) ||
+                            (order == "swap_middle" && ep >= 6 && ep < 8);
+                        const auto logical = ep ^ static_cast<std::uint32_t>(swap);
+                        const auto p = pattern(logical);
+                        const auto choice = arm == "balanced" ? balanced[logical]
+                            : static_cast<std::uint8_t>((seed + logical) & 1U);
                         const auto activations = run.autonomous_exploration_activations();
                         const auto before = run.metrics();
                         const auto row = b511_episode(run, circuit, p, choice,
@@ -97,7 +110,10 @@ int main(int argc, char** argv) {
                             << ',' << row.response_a << ',' << row.response_b << ',' << row.exploration_a
                             << ',' << row.exploration_b << ',' << row.correct << ','
                             << static_cast<int>(row.modulation) << ',' << activated << ',' << attempts
-                            << ',' << grown << ',' << row.positive_writes << ',' << row.negative_writes << '\n';
+                            << ',' << grown << ',' << row.positive_writes << ',' << row.negative_writes;
+                        if (order_audit)
+                            train << ',' << order << ',' << logical << ',' << (logical % 2 ? 'R' : 'Q');
+                        train << '\n';
                         if (ep == 7 || ep == 15) measure(ep + 1);
                     }
                     if (!run.network().validate()) throw std::runtime_error("invalid trained state");

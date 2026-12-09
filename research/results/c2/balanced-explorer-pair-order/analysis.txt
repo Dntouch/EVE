@@ -1,0 +1,16 @@
+original membrane_zero Q archive 0 balanced 51 net 51 gain 51 loss 0
+original membrane_zero R archive 32 balanced 40 net 8 gain 17 loss 9
+original native Q archive 0 balanced 40 net 40 gain 40 loss 0
+original native R archive 32 balanced 32 net 0 gain 15 loss 15
+swap_middle membrane_zero Q archive 0 balanced 35 net 35 gain 35 loss 0
+swap_middle membrane_zero R archive 32 balanced 39 net 7 gain 16 loss 9
+swap_middle native Q archive 0 balanced 24 net 24 gain 24 loss 0
+swap_middle native R archive 32 balanced 27 net -5 gain 10 loss 15
+swap_last membrane_zero Q archive 32 balanced 47 net 15 gain 22 loss 7
+swap_last membrane_zero R archive 32 balanced 23 net -9 gain 13 loss 22
+swap_last native Q archive 0 balanced 39 net 39 gain 39 loss 0
+swap_last native R archive 0 balanced 37 net 37 gain 37 loss 0
+reverse_all_pairs membrane_zero Q archive 32 balanced 36 net 4 gain 17 loss 13
+reverse_all_pairs membrane_zero R archive 0 balanced 44 net 44 gain 44 loss 0
+reverse_all_pairs native Q archive 32 balanced 35 net 3 gain 18 loss 15
+reverse_all_pairs native R archive 0 balanced 36 net 36 gain 36 loss 0
