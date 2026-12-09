@@ -160,3 +160,6 @@ endif()
 
 add_executable(eve_research_c2_early_edge_mask src/research_c2_early_edge_mask.cpp)
 target_link_libraries(eve_research_c2_early_edge_mask PRIVATE eve_core)
+
+add_executable(eve_research_c2_early_motor_inlet src/research_c2_early_motor_inlet.cpp)
+target_link_libraries(eve_research_c2_early_motor_inlet PRIVATE eve_core)

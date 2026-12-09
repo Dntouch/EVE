@@ -1,0 +1,4 @@
+arm,phase0_edge_deliveries,first_later_edge_delivery,early_a_event,later_a_event,early_a,early_b,response_a,response_b,explored,exploration_a,exploration_b,correct,feedback,weight_after,trace_matches_natural,state_matches_natural,network_matches_natural,new_positive_candidates,new_zero_candidates
+natural,1,442,434,445,1,0,1,0,0,0,0,0,-1,2,1,1,1,5,0
+sham,1,442,434,445,1,0,1,0,0,0,0,0,-1,2,1,1,1,5,0
+mask_phase0,1,441,0,444,0,0,1,0,0,0,0,1,1,2,0,0,0,4,0
