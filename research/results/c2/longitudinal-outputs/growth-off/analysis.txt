@@ -1,0 +1,63 @@
+# event limit by stage {}
+# training/idle limit by arm {}
+state,arm,slot,old_both,old_PQ_only,old_PR_only,old_neither,old_unavailable,new_both,new_ST_only,new_UV_only,new_neither,new_unavailable,all_four
+native,shared,0,0,0,0,32,0,0,0,0,32,0,0
+native,shared,8,0,5,9,18,0,0,0,0,32,0,0
+native,shared,16,15,3,5,9,0,0,0,0,32,0,0
+native,shared,24,13,3,7,9,0,0,0,0,32,0,0
+native,shared,32,9,5,4,14,0,0,0,0,32,0,0
+native,mixed,40,11,9,1,11,0,9,5,8,10,0,6
+native,mixed,48,4,10,7,11,0,9,7,8,8,0,2
+native,mixed,64,4,7,10,11,0,7,5,11,9,0,0
+native,mixed,80,0,6,13,13,0,3,10,12,7,0,0
+native,mixed,96,6,5,11,10,0,6,7,3,16,0,1
+native,mixed,112,3,11,9,9,0,5,3,7,17,0,0
+native,mixed,128,4,9,8,11,0,3,5,8,16,0,0
+native,idle_control,40,14,4,7,7,0,0,0,0,32,0,0
+native,idle_control,48,11,4,6,11,0,0,0,0,32,0,0
+native,idle_control,64,8,4,6,14,0,0,0,0,32,0,0
+native,idle_control,80,10,4,5,13,0,0,0,0,32,0,0
+native,idle_control,96,6,1,11,14,0,0,0,0,32,0,0
+native,idle_control,112,10,4,5,13,0,0,0,0,32,0,0
+native,idle_control,128,7,5,7,13,0,0,0,0,32,0,0
+native,old_practice,40,11,4,6,11,0,0,0,0,32,0,0
+native,old_practice,48,8,4,6,14,0,0,0,0,32,0,0
+native,old_practice,64,6,1,11,14,0,0,0,0,32,0,0
+native,old_practice,80,7,5,7,13,0,0,0,0,32,0,0
+native,old_practice,96,7,4,7,14,0,0,0,0,32,0,0
+native,old_practice,112,6,2,10,14,0,0,0,0,32,0,0
+native,old_practice,128,7,4,7,14,0,0,0,0,32,0,0
+membrane_zero,shared,0,0,0,0,32,0,0,0,0,32,0,0
+membrane_zero,shared,8,11,9,9,3,0,0,0,0,32,0,0
+membrane_zero,shared,16,18,9,5,0,0,0,0,0,32,0,0
+membrane_zero,shared,24,11,5,12,4,0,0,0,0,32,0,0
+membrane_zero,shared,32,15,5,9,3,0,0,0,0,32,0,0
+membrane_zero,mixed,40,12,9,3,8,0,2,4,13,13,0,1
+membrane_zero,mixed,48,3,10,7,12,0,5,8,11,8,0,1
+membrane_zero,mixed,64,6,7,10,9,0,7,4,10,11,0,0
+membrane_zero,mixed,80,0,6,14,12,0,4,7,12,9,0,0
+membrane_zero,mixed,96,6,4,12,10,0,7,6,4,15,0,1
+membrane_zero,mixed,112,4,11,9,8,0,2,6,8,16,0,0
+membrane_zero,mixed,128,4,9,9,10,0,2,4,9,17,0,0
+membrane_zero,idle_control,40,15,7,8,2,0,0,0,0,32,0,0
+membrane_zero,idle_control,48,14,6,11,1,0,0,0,0,32,0,0
+membrane_zero,idle_control,64,14,8,8,2,0,0,0,0,32,0,0
+membrane_zero,idle_control,80,14,5,8,5,0,0,0,0,32,0,0
+membrane_zero,idle_control,96,9,3,15,5,0,0,0,0,32,0,0
+membrane_zero,idle_control,112,12,4,10,6,0,0,0,0,32,0,0
+membrane_zero,idle_control,128,9,8,7,8,0,0,0,0,32,0,0
+membrane_zero,old_practice,40,14,6,11,1,0,0,0,0,32,0,0
+membrane_zero,old_practice,48,14,8,8,2,0,0,0,0,32,0,0
+membrane_zero,old_practice,64,9,3,15,5,0,0,0,0,32,0,0
+membrane_zero,old_practice,80,9,8,7,8,0,0,0,0,32,0,0
+membrane_zero,old_practice,96,9,6,10,7,0,0,0,0,32,0,0
+membrane_zero,old_practice,112,9,4,14,5,0,0,0,0,32,0,0
+membrane_zero,old_practice,128,13,4,8,7,0,0,0,0,32,0,0
+# native mixed old repertoire at 32/end, retained at all checkpoints, lost at end, unavailable at end, regained by end, newly correct at end: 9 4 0 7 0 2 2
+# native idle_control old repertoire at 32/end, retained at all checkpoints, lost at end, unavailable at end, regained by end, newly correct at end: 9 7 0 6 0 3 4
+# native old_practice old repertoire at 32/end, retained at all checkpoints, lost at end, unavailable at end, regained by end, newly correct at end: 9 7 0 7 0 2 5
+# membrane_zero mixed old repertoire at 32/end, retained at all checkpoints, lost at end, unavailable at end, regained by end, newly correct at end: 15 4 0 12 0 3 1
+# membrane_zero idle_control old repertoire at 32/end, retained at all checkpoints, lost at end, unavailable at end, regained by end, newly correct at end: 15 9 3 10 0 2 4
+# membrane_zero old_practice old repertoire at 32/end, retained at all checkpoints, lost at end, unavailable at end, regained by end, newly correct at end: 15 13 3 9 0 3 7
+# native mixed old cue passed at all checkpoints; motor-inlet trace changed: 1 0
+# membrane_zero mixed old cue passed at all checkpoints; motor-inlet trace changed: 2 0

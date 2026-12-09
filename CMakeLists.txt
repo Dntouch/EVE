@@ -175,3 +175,6 @@ target_link_libraries(eve_research_c2_growth_training PRIVATE eve_core)
 
 add_executable(eve_research_c2_final_pair src/research_c2_final_pair.cpp)
 target_link_libraries(eve_research_c2_final_pair PRIVATE eve_core)
+
+add_executable(eve_research_c2_longitudinal_outputs src/research_c2_longitudinal_outputs.cpp)
+target_link_libraries(eve_research_c2_longitudinal_outputs PRIVATE eve_core)

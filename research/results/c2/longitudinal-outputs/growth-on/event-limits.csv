@@ -1,0 +1,3 @@
+seed,arm,slot,stage,state,cue,detail
+9255210,idle_control,50,training,native,PR,event processing limit reached inside batch
+9255210,old_practice,42,training,native,PR,event processing limit reached inside batch
