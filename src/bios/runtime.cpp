@@ -553,6 +553,9 @@ brainstem::ImpulseBatchResult Runtime::process_simultaneous_impulses(
         eligibility = brainstem_.create_eligibility(
             network_, receiver, simulated_time_ + duration, config_, false);
         if (eligibility.created) {
+            if (eligibility_formation_observer_)
+                eligibility_formation_observer_(metrics_.processed_events, simulated_time_,
+                                                receiver, false, canonical, eligibility);
             ++metrics_.eligibility_decisions;
             metrics_.eligibility_candidates += eligibility.candidates.size();
             metrics_.eligibility_positive_candidates += eligibility.positive_candidates;
@@ -1257,6 +1260,10 @@ void Runtime::set_recovery_observer(RecoveryObserver observer) {
 void Runtime::set_subthreshold_relaxation_observer(
     SubthresholdRelaxationObserver observer) {
     subthreshold_relaxation_observer_ = std::move(observer);
+}
+
+void Runtime::set_eligibility_formation_observer(EligibilityFormationObserver observer) {
+    eligibility_formation_observer_ = std::move(observer);
 }
 
 void Runtime::set_eligibility_removal_observer(EligibilityRemovalObserver observer) {
@@ -3087,6 +3094,9 @@ void Runtime::process_impulse(
             network_, before.receiver,
             simulated_time_ + eligibility_trace_duration, config_, feedback_context);
         if (eligibility.created) {
+            if (eligibility_formation_observer_)
+                eligibility_formation_observer_(metrics_.processed_events, simulated_time_,
+                    before.receiver, feedback_context, {synapse}, eligibility);
             ++metrics_.eligibility_decisions;
             metrics_.eligibility_candidates += eligibility.candidates.size();
             metrics_.eligibility_positive_candidates +=

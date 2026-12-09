@@ -75,6 +75,7 @@ struct C1Outputs {
     std::ofstream fresh_receipts;
     std::ofstream fresh_trace_snapshots;
     std::ofstream fresh_trace_removals;
+    std::ofstream fresh_trace_formations;
     std::ofstream fresh_candidates;
 
     C1Outputs(const std::filesystem::path& output,
@@ -1469,6 +1470,26 @@ TrialSummary run_c1_trial(
     for (std::uint32_t episode = 0; episode < 16; ++episode) {
         const auto selected_task = c1_task_for_episode(task, episode);
         std::vector<eve::bios::PlasticityObservation> observations;
+        if (outputs.fresh_trace_formations.is_open() && !historical) {
+            runtime.set_eligibility_formation_observer(
+                [&](const std::uint64_t event, const std::uint64_t time,
+                    const eve::NeuronId receiver, const bool feedback,
+                    const std::vector<eve::SynapseId>& inputs,
+                    const eve::brainstem::EligibilityResult& selection) {
+                    const auto memory = runtime.network().local_event_memory(receiver);
+                    std::vector<eve::SynapseId> active;
+                    for (const auto id : memory)
+                        if (runtime.network().synapse(id).activity_count != 0)
+                            active.push_back(id);
+                    outputs.fresh_trace_formations << seed << ',' << episode << ','
+                        << event << ',' << time << ',' << receiver << ','
+                        << selection.generation << ',' << feedback << ','
+                        << runtime.config().eligibility_candidate_capacity << ','
+                        << join_ids(inputs) << ',' << join_ids(memory) << ','
+                        << join_ids(active) << ',' << join_ids(selection.candidates)
+                        << '\n';
+                });
+        }
         if (outputs.fresh_trace_removals.is_open() && !historical) {
             runtime.set_eligibility_removal_observer(
                 [&](const std::uint64_t event, const std::uint64_t time,
@@ -1528,6 +1549,7 @@ TrialSummary run_c1_trial(
             c1_learning_enabled(task, episode));
         runtime.set_modulation_receipt_observer({});
         runtime.set_eligibility_removal_observer({});
+        runtime.set_eligibility_formation_observer({});
         correct += row.correct;
         for (eve::SynapseId id = known_synapses;
              id < runtime.network().synapse_count(); ++id) {
@@ -1873,7 +1895,9 @@ int main(int argc, char** argv) {
     const auto additional = output / "additional-probes";
     std::filesystem::create_directories(additional);
     const bool cohort_probe = argc > 7 && std::string(argv[7]) == "motor-cohort";
-    const bool fresh_trace = argc > 7 && std::string(argv[7]) == "fresh-trace-audit";
+    const bool fresh_formation = argc > 7 && std::string(argv[7]) == "fresh-trace-formation-audit";
+    const bool fresh_trace = fresh_formation ||
+        (argc > 7 && std::string(argv[7]) == "fresh-trace-audit");
     const bool fresh_audit = fresh_trace ||
         (argc > 7 && std::string(argv[7]) == "fresh-modulation-audit");
     const bool fresh_screen = fresh_audit ||
@@ -1907,6 +1931,13 @@ int main(int argc, char** argv) {
         outputs.fresh_trace_snapshots << "seed,episode,event_index,time,receiver,candidate,"
             "record_count,generation,expires_at,feedback_origin,includes_candidate\n";
         outputs.fresh_trace_removals << "seed,episode,event_index,time,receiver,generation,reason\n";
+    }
+    if (fresh_formation) {
+        outputs.fresh_trace_formations.open(additional / "c2-fresh-trace-formations.csv");
+        if (!outputs.fresh_trace_formations)
+            throw std::runtime_error("could not write C.2 eligibility formation audit");
+        outputs.fresh_trace_formations << "seed,episode,event_index,time,receiver,generation,"
+            "feedback_origin,candidate_capacity,trigger_inputs,recent_memory,active_in_memory,selected\n";
     }
     if (cohort_probe) {
         outputs.motor_cohort.open(additional / "c2-motor-cohort.csv");
