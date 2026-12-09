@@ -1259,6 +1259,10 @@ void Runtime::set_subthreshold_relaxation_observer(
     subthreshold_relaxation_observer_ = std::move(observer);
 }
 
+void Runtime::set_eligibility_removal_observer(EligibilityRemovalObserver observer) {
+    eligibility_removal_observer_ = std::move(observer);
+}
+
 void Runtime::set_modulation_receipt_observer(ModulationReceiptObserver observer) {
     modulation_receipt_observer_ = std::move(observer);
 }
@@ -2815,6 +2819,9 @@ void Runtime::apply_local_modulation(
     for (const auto generation : consumed) {
         if (network_.expire_eligibility(neuron, generation)) {
             ++metrics_.plasticity_consumed_traces;
+            if (eligibility_removal_observer_)
+                eligibility_removal_observer_(metrics_.processed_events, simulated_time_,
+                                              neuron, generation, EligibilityRemoval::consumption);
         }
     }
 }
@@ -3315,6 +3322,9 @@ void Runtime::process_eligibility_expiry(const Event& event) {
     if (brainstem_.expire_eligibility(
             network_, event.target, event.generation)) {
         ++metrics_.processed_eligibility_expiries;
+        if (eligibility_removal_observer_)
+            eligibility_removal_observer_(metrics_.processed_events, simulated_time_,
+                                          event.target, event.generation, EligibilityRemoval::expiry);
     } else {
         ++metrics_.stale_eligibility_expiries;
     }

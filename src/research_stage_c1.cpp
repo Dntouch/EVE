@@ -73,6 +73,8 @@ struct C1Outputs {
     std::ofstream fresh_motor_screen;
     std::ofstream fresh_baselines;
     std::ofstream fresh_receipts;
+    std::ofstream fresh_trace_snapshots;
+    std::ofstream fresh_trace_removals;
     std::ofstream fresh_candidates;
 
     C1Outputs(const std::filesystem::path& output,
@@ -1467,6 +1469,17 @@ TrialSummary run_c1_trial(
     for (std::uint32_t episode = 0; episode < 16; ++episode) {
         const auto selected_task = c1_task_for_episode(task, episode);
         std::vector<eve::bios::PlasticityObservation> observations;
+        if (outputs.fresh_trace_removals.is_open() && !historical) {
+            runtime.set_eligibility_removal_observer(
+                [&](const std::uint64_t event, const std::uint64_t time,
+                    const eve::NeuronId receiver, const std::uint64_t generation,
+                    const eve::bios::Runtime::EligibilityRemoval kind) {
+                    const bool expired = kind == eve::bios::Runtime::EligibilityRemoval::expiry;
+                    outputs.fresh_trace_removals << seed << ',' << episode << ','
+                        << event << ',' << time << ',' << receiver << ','
+                        << generation << ',' << (expired ? "expired" : "consumed") << '\n';
+                });
+        }
         if (outputs.fresh_receipts.is_open() && !historical) {
             runtime.set_modulation_receipt_observer(
                 [&](const std::uint64_t event, const std::uint64_t time,
@@ -1481,6 +1494,24 @@ TrialSummary run_c1_trial(
                         << event << ',' << time << ',' << receiver << ','
                         << contact << ',' << id << ',' << effect_name(edge.effect)
                         << '\n';
+                    if (!outputs.fresh_trace_snapshots.is_open()) continue;
+                    const auto records = runtime.network().eligibility_records(receiver);
+                    const auto prefix = [&] {
+                        outputs.fresh_trace_snapshots << seed << ',' << episode << ','
+                            << event << ',' << time << ',' << receiver << ','
+                            << id << ',' << records.size();
+                    };
+                    if (records.empty()) {
+                        prefix();
+                        outputs.fresh_trace_snapshots << ",,,,\n";
+                    }
+                    for (const auto& record : records) {
+                        prefix();
+                        outputs.fresh_trace_snapshots << ',' << record.generation << ','
+                            << record.expires_at << ',' << record.feedback_origin << ','
+                            << (std::find(record.candidates.begin(), record.candidates.end(), id)
+                                != record.candidates.end()) << '\n';
+                    }
                 }
             });
         }
@@ -1496,6 +1527,7 @@ TrialSummary run_c1_trial(
             static_cast<std::uint8_t>((seed + episode) & 1U),
             c1_learning_enabled(task, episode));
         runtime.set_modulation_receipt_observer({});
+        runtime.set_eligibility_removal_observer({});
         correct += row.correct;
         for (eve::SynapseId id = known_synapses;
              id < runtime.network().synapse_count(); ++id) {
@@ -1841,7 +1873,9 @@ int main(int argc, char** argv) {
     const auto additional = output / "additional-probes";
     std::filesystem::create_directories(additional);
     const bool cohort_probe = argc > 7 && std::string(argv[7]) == "motor-cohort";
-    const bool fresh_audit = argc > 7 && std::string(argv[7]) == "fresh-modulation-audit";
+    const bool fresh_trace = argc > 7 && std::string(argv[7]) == "fresh-trace-audit";
+    const bool fresh_audit = fresh_trace ||
+        (argc > 7 && std::string(argv[7]) == "fresh-modulation-audit");
     const bool fresh_screen = fresh_audit ||
         (argc > 7 && std::string(argv[7]) == "fresh-motor-screen");
     const bool mask_probe = argc > 7 && std::string(argv[7]) == "matched-motor-mask";
@@ -1864,6 +1898,15 @@ int main(int argc, char** argv) {
         outputs.fresh_receipts << "seed,episode,event_index,time,receiver,contact,candidate,effect\n";
         outputs.fresh_candidates << "seed,episode,event_index,time,receiver,candidate,effect,"
             "generation,local_polarity,weight_before,proposed_weight,weight_after,outcome\n";
+    }
+    if (fresh_trace) {
+        outputs.fresh_trace_snapshots.open(additional / "c2-fresh-trace-snapshots.csv");
+        outputs.fresh_trace_removals.open(additional / "c2-fresh-trace-removals.csv");
+        if (!outputs.fresh_trace_snapshots || !outputs.fresh_trace_removals)
+            throw std::runtime_error("could not write C.2 eligibility trace audit");
+        outputs.fresh_trace_snapshots << "seed,episode,event_index,time,receiver,candidate,"
+            "record_count,generation,expires_at,feedback_origin,includes_candidate\n";
+        outputs.fresh_trace_removals << "seed,episode,event_index,time,receiver,generation,reason\n";
     }
     if (cohort_probe) {
         outputs.motor_cohort.open(additional / "c2-motor-cohort.csv");
