@@ -5,7 +5,9 @@
 #undef EVE_RESEARCH_STAGE_C1_EMBEDDED
 
 int main(int argc, char** argv) {
-    if (argc != 2) throw std::invalid_argument("usage: <output directory>");
+    const bool holdout = argc == 3 && std::string(argv[2]) == "--holdout";
+    if (argc != 2 && !holdout)
+        throw std::invalid_argument("usage: <output directory> [--holdout]");
     const std::filesystem::path dir(argv[1]);
     std::filesystem::create_directories(dir);
     std::ofstream train(dir / "training.csv"), probe(dir / "probes.csv");
@@ -17,9 +19,10 @@ int main(int argc, char** argv) {
     probe << "seed,task,inverse,arm,growth,autonomous,episodes_trained,state,"
         "cue,target,early_a,early_b,response_a,response_b,correct\n";
     for (const auto& group : std::array<std::pair<std::uint64_t, const char*>, 2>{{
-         {2720320, "P_to_Q_or_R"}, {2740320, "mixed_A_B"}}}) {
+         {holdout ? 8120320 : 2720320, "P_to_Q_or_R"},
+         {holdout ? 8140320 : 2740320, "mixed_A_B"}}}) {
         for (const bool inverse : {false, true}) {
-            for (std::uint64_t sample = 0; sample < 4; ++sample) {
+            for (std::uint64_t sample = 0; sample < (holdout ? 16U : 4U); ++sample) {
                 const auto seed = group.first + (inverse ? 5000 : 0) + sample;
                 B511Circuit circuit;
                 const auto initial = c1_runtime(32, seed, circuit);
@@ -39,6 +42,7 @@ int main(int argc, char** argv) {
                 for (const std::string arm : {"archive", "balanced"})
                 for (const bool growth : {true, false})
                 for (const bool autonomous : {true, false}) {
+                    if (holdout && (growth || autonomous)) continue;
                     auto run = initial;
                     run.set_structural_growth_enabled(growth);
                     run.set_autonomous_exploration_enabled(autonomous);
