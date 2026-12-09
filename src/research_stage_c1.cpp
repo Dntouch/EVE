@@ -1702,6 +1702,75 @@ void write_persistence(const std::filesystem::path& output) {
         << restored.network().validate() << '\n';
 }
 
+void write_c2_exploration_control(const std::filesystem::path& output) {
+    std::filesystem::create_directories(output);
+    std::ofstream out(output / "c2-exploration-control.csv");
+    if (!out) throw std::runtime_error("could not write C.2 exploration control");
+    out << "target,second,exploration_allowed,arm,applications,applied,"
+        "before,decision,threshold,refractory,early_a,early_b,response_a,response_b,"
+        "explored,exploration_a,exploration_b,correct\n";
+    for (unsigned target = 0; target < 2; ++target) {
+        for (const int second : {0, 1, 2}) {
+            B511Circuit circuit;
+            auto base = c1_runtime(32, 2900051, circuit);
+            base.set_structural_growth_enabled(false);
+            base.set_autonomous_exploration_enabled(false);
+            base.set_experimental_plasticity_writes_suppressed(true);
+            const auto pattern = b511_pattern(B511Task::a, false, target != 0);
+            for (const auto edge : circuit.element_synapses)
+                base.set_experimental_synapse_weight(edge, 0);
+            const auto first_edge = circuit.element_synapses[pattern.first * 2 + target];
+            const auto second_edge = circuit.element_synapses[pattern.second * 2 + target];
+            base.set_experimental_synapse_weight(first_edge, 1);
+            base.set_experimental_synapse_weight(second_edge, second);
+            for (const bool explore : {false, true}) {
+                std::string reference_trace;
+                std::uint64_t reference_after = 0;
+                for (unsigned arm = 0; arm < 3; ++arm) {
+                    auto copy = base;
+                    if (copy.state_fingerprint() != base.state_fingerprint())
+                        throw std::runtime_error("non-identical synthetic copy");
+                    std::ostringstream trace;
+                    copy.set_trace_stream(&trace);
+                    unsigned observed = 0;
+                    std::int64_t applied = -99, before = -99, decision = -99, threshold = -99;
+                    bool refractory = false;
+                    std::function<void(eve::bios::Runtime&, bool)> gate;
+                    if (arm > 0) gate = [second_edge, second, arm](eve::bios::Runtime& r, bool entering) {
+                        r.set_experimental_synapse_weight(second_edge, entering && arm == 2 ? 0 : second);
+                    };
+                    const auto row = b511_episode(copy, circuit, pattern, 0, false, explore, kB511ElementGap,
+                        {}, {}, [&](const std::uint8_t phase, const eve::bios::ImpulseObservation& e) {
+                            if (phase != 1 || e.synapse != second_edge) return;
+                            ++observed;
+                            applied = e.applied_weight;
+                            before = e.membrane_before;
+                            decision = e.membrane_at_decision;
+                            threshold = e.firing_threshold;
+                            refractory = e.refractory_at_decision;
+                        }, gate);
+                    copy.set_trace_stream(nullptr);
+                    if (arm == 0) {
+                        reference_trace = trace.str();
+                        reference_after = copy.state_fingerprint();
+                    }
+                    if ((arm == 1 || second == 0) && (reference_trace != trace.str() ||
+                            reference_after != copy.state_fingerprint()))
+                        throw std::runtime_error("synthetic control altered trace or state");
+                    if (copy.network().synapse(second_edge).weight != second || !copy.network().validate())
+                        throw std::runtime_error("synthetic mask did not restore the network");
+                    out << target << ',' << second << ',' << explore << ','
+                        << std::array<const char*, 3>{"untouched", "sham", "mask"}[arm] << ','
+                        << observed << ',' << applied << ',' << before << ',' << decision << ','
+                        << threshold << ',' << refractory << ',' << row.early_a << ',' << row.early_b
+                        << ',' << row.response_a << ',' << row.response_b << ',' << row.explored
+                        << ',' << row.exploration_a << ',' << row.exploration_b << ',' << row.correct << '\n';
+                }
+            }
+        }
+    }
+}
+
 }  // namespace
 
 #ifndef EVE_RESEARCH_STAGE_C1_EMBEDDED
@@ -1710,6 +1779,10 @@ int main(int argc, char** argv) {
     const std::filesystem::path output = argc > 1
         ? std::filesystem::path(argv[1])
         : std::filesystem::path("research/results/c1/method-correction");
+    if (argc == 3 && std::string(argv[2]) == "exploration-control") {
+        write_c2_exploration_control(output);
+        return 0;
+    }
     const std::uint32_t samples = argc > 2
         ? static_cast<std::uint32_t>(std::stoul(argv[2])) : kSeeds;
     const std::string phase_filter = argc > 3 ? argv[3] : "both";
