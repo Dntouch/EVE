@@ -70,6 +70,7 @@ struct C1Outputs {
     std::ofstream checkpoint_motor;
     std::ofstream checkpoint_motor_outcome;
     std::ofstream motor_cohort;
+    std::ofstream fresh_motor_screen;
 
     C1Outputs(const std::filesystem::path& output,
               const std::filesystem::path& additional,
@@ -1065,6 +1066,30 @@ void write_c2_matched_checkpoint(
     const std::uint64_t seed, const eve::SynapseId original,
     const char* trajectory, const std::uint32_t experience,
     const eve::bios::Runtime& source, const B511Circuit& circuit) {
+    if (outputs.fresh_motor_screen.is_open() && experience == 128 &&
+            std::string(trajectory) == "W1") {
+        const auto pattern = b511_pattern(c1_task_for_episode(task, 16 + experience), false, inverse);
+        const auto& network = source.network();
+        for (unsigned target = 0; target < 2; ++target) {
+            const auto receiver = circuit.base.decisions[target];
+            const auto first = network.find_synapse(circuit.elements[pattern.first], receiver);
+            const auto second = network.find_synapse(circuit.elements[pattern.second], receiver);
+            const auto print_edge = [&](const std::optional<eve::SynapseId> id) {
+                if (!id) { outputs.fresh_motor_screen << ",,missing"; return; }
+                const auto edge = network.synapse(*id);
+                outputs.fresh_motor_screen << ',' << *id << ',' << edge.weight << ','
+                    << effect_name(edge.effect);
+            };
+            const bool eligible = first && second && network.synapse(*first).weight == 2 &&
+                network.synapse(*second).weight == 1 &&
+                network.synapse(*first).effect == eve::SynapticEffect::excitatory &&
+                network.synapse(*second).effect == eve::SynapticEffect::excitatory;
+            outputs.fresh_motor_screen << seed << ',' << original << ',' << target;
+            print_edge(first);
+            print_edge(second);
+            outputs.fresh_motor_screen << ',' << eligible << '\n';
+        }
+    }
     if (outputs.motor_cohort.is_open() && experience == 128 && std::string(trajectory) == "W1")
         write_c2_motor_cohort(outputs.motor_cohort, source, circuit,
             b511_pattern(c1_task_for_episode(task, 16 + experience), false, inverse), seed);
@@ -1704,10 +1729,17 @@ int main(int argc, char** argv) {
     const auto additional = output / "additional-probes";
     std::filesystem::create_directories(additional);
     const bool cohort_probe = argc > 7 && std::string(argv[7]) == "motor-cohort";
+    const bool fresh_screen = argc > 7 && std::string(argv[7]) == "fresh-motor-screen";
     const bool mask_probe = argc > 7 && std::string(argv[7]) == "matched-motor-mask";
     const bool motor_probe = mask_probe || (argc > 7 && std::string(argv[7]) == "matched-motor");
     const bool checkpoint_probe = motor_probe || (argc > 7 && std::string(argv[7]) == "matched-checkpoints");
     C1Outputs outputs(output, additional, checkpoint_probe);
+    if (fresh_screen) {
+        outputs.fresh_motor_screen.open(additional / "c2-fresh-motor-screen.csv");
+        if (!outputs.fresh_motor_screen) throw std::runtime_error("could not write C.2 fresh screen");
+        outputs.fresh_motor_screen << "seed,original,target,first,first_weight,first_effect,"
+            "second,second_weight,second_effect,eligible\n";
+    }
     if (cohort_probe) {
         outputs.motor_cohort.open(additional / "c2-motor-cohort.csv");
         if (!outputs.motor_cohort) throw std::runtime_error("could not write C.2 motor cohort");
@@ -1730,7 +1762,7 @@ int main(int argc, char** argv) {
     }
     std::set<std::uint64_t> replay_seeds;
     if (argc > 8) {
-        if (!checkpoint_probe && !cohort_probe)
+        if (!checkpoint_probe && !cohort_probe && !fresh_screen)
             throw std::invalid_argument("seed replay is limited to the checkpoint probes");
         std::ifstream manifest(argv[8]);
         std::uint64_t seed = 0;
@@ -1794,6 +1826,7 @@ int main(int argc, char** argv) {
                 for (const auto neurons : kSizes) {
                     for (std::uint32_t sample = 0; sample < samples; ++sample) {
                         const auto seed = phase_row.second +
+                            (fresh_screen ? 2000000ULL : 0ULL) +
                             task_index * 10000ULL + inverse * 5000ULL +
                             neurons * 10ULL + sample;
                         if (!replay_seeds.empty() && !replay_seeds.count(seed)) continue;
