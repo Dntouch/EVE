@@ -3,7 +3,18 @@
 #include "research_stage_c1.cpp"
 #undef EVE_RESEARCH_STAGE_C1_EMBEDDED
 
-int main() {
+int main(int argc, char** argv) {
+    const bool extended = argc == 3 && std::string(argv[1]) == "--motor-inlet-control";
+    if (argc != 1 && !extended)
+        throw std::invalid_argument("usage: [--motor-inlet-control pre-q.csv]");
+    std::ofstream snapshots;
+    if (extended) {
+        snapshots.open(argv[2]);
+        if (!snapshots) throw std::runtime_error("could not write pre-Q snapshots");
+        snapshots << "arm,neuron,membrane,threshold,input_count,refractory,recovery_generation,"
+            "recovery_time,relaxation_generation,relaxation_time,incoming_id_weight_activity,"
+            "local_events,eligibility_generation,eligibility_count,context_trace_count\n";
+    }
     constexpr std::uint64_t seed = 2740322;
     constexpr std::uint32_t case_episode = 8;
     constexpr eve::SynapseId candidate = 43;
@@ -25,6 +36,11 @@ int main() {
         edge.receiver != 5 || !pattern(case_episode).target_a)
         throw std::runtime_error("archive starting condition differs");
 
+    constexpr eve::SynapseId motor_b = 8;
+    const auto b_edge = baseline.network().synapse(motor_b);
+    if (b_edge.sender != 5 || b_edge.receiver != 7 || b_edge.weight != 2)
+        throw std::runtime_error("archive B inlet differs");
+
     std::string natural_trace;
     std::uint64_t natural_state = 0;
     std::cout << "arm,early_a,early_b,response_a,response_b,explored,exploration_a,"
@@ -32,13 +48,22 @@ int main() {
         "weight_after_q,weight_at_end,trace_matches_natural,state_matches_natural\n";
     std::cerr << "arm,phase,event,time,kind,neuron,sender,edge,applied_weight,"
         "membrane_before,membrane_at_decision,refractory_before,fired\n";
-    for (const std::string arm : {"natural", "sham", "mask_phase0"}) {
+    std::vector<std::string> arms{"natural", "sham", "mask_phase0"};
+    if (extended) {
+        arms.push_back("sham_motor8");
+        arms.push_back("mask_motor8");
+    }
+    for (const auto& arm : arms) {
+        const auto intervened = (arm == "sham_motor8" || arm == "mask_motor8")
+            ? motor_b : candidate;
+        const auto original_weight = baseline.network().synapse(intervened).weight;
+        const bool mask = arm == "mask_phase0" || arm == "mask_motor8";
         auto run = baseline;
         std::ostringstream trace;
         run.set_trace_stream(&trace);
         if (arm != "natural")
-            run.set_experimental_synapse_weight(candidate, arm == "sham" ? edge.weight : 0);
-        const auto before_p = run.network().synapse(candidate).weight;
+            run.set_experimental_synapse_weight(intervened, mask ? 0 : original_weight);
+        const auto before_p = run.network().synapse(intervened).weight;
         std::int32_t before_q = -1, after_q = -1;
         std::array<std::uint64_t, 4> first_motor_fire{};
         std::array<std::uint64_t, 2> first_candidate_input{};
@@ -55,13 +80,13 @@ int main() {
             },
             [&](std::uint8_t phase, const eve::bios::ImpulseObservation& e) {
                 if (e.receiver < 4 || e.receiver > 7) return;
-                if (e.synapse == candidate && phase < 2) {
-                    const auto expected = phase == 0 && arm == "mask_phase0" ? 0 : edge.weight;
+                if (e.synapse == intervened && phase < 2) {
+                    const auto expected = phase == 0 && mask ? 0 : original_weight;
                     if (e.applied_weight != expected)
                         throw std::runtime_error("wrong effective weight at delivery");
-                    if (!first_candidate_input[phase])
-                        first_candidate_input[phase] = e.event_index;
                 }
+                if (e.synapse == candidate && phase < 2 && !first_candidate_input[phase])
+                    first_candidate_input[phase] = e.event_index;
                 std::cerr << arm << ',' << static_cast<int>(phase) << ',' << e.event_index
                     << ',' << e.simulated_time << ",impulse," << e.receiver << ',' << e.sender
                     << ',' << e.synapse << ',' << e.applied_weight << ',' << e.membrane_before
@@ -71,10 +96,31 @@ int main() {
             [&](eve::bios::Runtime& active, bool entering) {
                 if (entering) {
                     if (arm != "natural")
-                        active.set_experimental_synapse_weight(candidate, edge.weight);
-                    before_q = active.network().synapse(candidate).weight;
+                        active.set_experimental_synapse_weight(intervened, original_weight);
+                    const auto& net = active.network();
+                    before_q = net.synapse(intervened).weight;
+                    if (extended) {
+                        for (eve::NeuronId id = 4; id <= 7; ++id) {
+                            const auto& n = net.neuron(id);
+                            snapshots << arm << ',' << id << ',' << n.membrane_potential
+                                << ',' << n.firing_threshold << ',' << n.input_event_count
+                                << ',' << n.refractory_events_remaining << ',' << n.recovery_generation
+                                << ',' << n.scheduled_recovery_time << ',' << n.subthreshold_relaxation_generation
+                                << ',' << n.scheduled_subthreshold_relaxation_time << ',';
+                            bool first = true;
+                            for (const auto in : net.incoming_synapses(id)) {
+                                const auto& w = net.synapse(in);
+                                if (!first) snapshots << ';';
+                                first = false;
+                                snapshots << in << ':' << w.weight << ':' << w.activity_count;
+                            }
+                            snapshots << ',' << join_ids(net.local_event_memory(id)) << ','
+                                << net.eligibility_generation(id) << ',' << net.eligibility_records(id).size()
+                                << ',' << net.context_traces(id).size() << '\n';
+                        }
+                    }
                 } else {
-                    after_q = active.network().synapse(candidate).weight;
+                    after_q = active.network().synapse(intervened).weight;
                 }
             });
         run.set_trace_stream(nullptr);
@@ -90,14 +136,14 @@ int main() {
         }
         const bool same_trace = trace.str() == natural_trace;
         const bool same_state = state == natural_state;
-        if ((arm == "sham" && (!same_trace || !same_state)) ||
-            before_q != edge.weight || !run.network().validate())
+        if (((arm == "sham" || arm == "sham_motor8") && (!same_trace || !same_state)) ||
+            before_q != original_weight || !run.network().validate())
             throw std::runtime_error("invalid control or failed weight restoration");
         std::cout << arm << ',' << row.early_a << ',' << row.early_b << ','
             << row.response_a << ',' << row.response_b << ',' << row.explored << ','
             << row.exploration_a << ',' << row.exploration_b << ',' << row.correct << ','
             << static_cast<int>(row.modulation) << ',' << before_p << ',' << before_q
-            << ',' << after_q << ',' << run.network().synapse(candidate).weight
+            << ',' << after_q << ',' << run.network().synapse(intervened).weight
             << ',' << same_trace << ',' << same_state << '\n';
     }
 }
