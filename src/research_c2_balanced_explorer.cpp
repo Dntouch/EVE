@@ -5,13 +5,15 @@
 #undef EVE_RESEARCH_STAGE_C1_EMBEDDED
 
 int main(int argc, char** argv) {
-    const bool graph_audit = argc == 3 && std::string(argv[2]) == "--graph-audit";
+    const bool ablation_audit = argc == 3 && std::string(argv[2]) == "--ablation-audit";
+    const bool graph_audit = ablation_audit ||
+        (argc == 3 && std::string(argv[2]) == "--graph-audit");
     const bool membrane_audit = argc == 3 && std::string(argv[2]) == "--membrane-audit";
     const bool idle_audit = membrane_audit ||
         (argc == 3 && std::string(argv[2]) == "--idle-audit");
     if (argc != 2 && !idle_audit && !graph_audit)
         throw std::invalid_argument(
-            "usage: <output directory> [--idle-audit | --membrane-audit | --graph-audit]");
+            "usage: <output directory> [--idle-audit | --membrane-audit | --graph-audit | --ablation-audit]");
     const std::filesystem::path dir(argv[1]);
     std::filesystem::create_directories(dir);
     std::ofstream train(dir / "training.csv"), probe(dir / "probes.csv"),
@@ -222,7 +224,8 @@ int main(int argc, char** argv) {
                             return a.sender == b.sender && a.receiver == b.receiver &&
                                 a.effect == b.effect && a.plasticity_protected == b.plasticity_protected;
                         };
-                        const auto same_graph = [&](const eve::neural::Network& net) {
+                        const auto same_graph = [&](const eve::neural::Network& net,
+                                                    const eve::neural::Network& original) {
                             if (net.width() != original.width() || net.height() != original.height() ||
                                 net.depth() != original.depth() || net.neuron_count() != original.neuron_count() ||
                                 net.synapse_count() != original.synapse_count()) return false;
@@ -249,7 +252,7 @@ int main(int argc, char** argv) {
                         auto roundtrip = eve::bios::Runtime::load(checkpoint.string());
                         std::filesystem::remove(checkpoint);
                         if (roundtrip.state_fingerprint() != trained.state_fingerprint() ||
-                            !same_graph(roundtrip.network()))
+                            !same_graph(roundtrip.network(), original))
                             throw std::runtime_error("invalid full checkpoint round-trip");
 
                         // Route B: reconstruct only ordered static fields from the live graph.
@@ -275,15 +278,17 @@ int main(int argc, char** argv) {
                                 throw std::runtime_error("learned edge ID/order mismatch");
                             }
                         }
-                        if (!same_graph(graph_only.network()) || !graph_only.network().validate())
+                        if (!same_graph(graph_only.network(), original) || !graph_only.network().validate())
                             throw std::runtime_error("rebuilt static fields differ");
                         auto time_matched = graph_only;
                         if (time_matched.advance_time_to(trained.simulated_time()) != 0)
                             throw std::runtime_error("unexpected pending work in fresh runtime");
 
                         const auto observe = [&](const std::string& kind, eve::bios::Runtime fork) {
-                            if (!same_graph(fork.network())) throw std::runtime_error("probe graph differs");
                             const auto& net = fork.network();
+                            const bool matches = same_graph(net, original);
+                            if (!matches && !ablation_audit)
+                                throw std::runtime_error("probe graph differs");
                             std::size_t nonzero = 0, events = 0, active = 0;
                             for (eve::NeuronId id = 0; id < net.neuron_count(); ++id) {
                                 nonzero += net.neuron(id).membrane_potential != 0;
@@ -296,12 +301,12 @@ int main(int argc, char** argv) {
                                 const auto p = pattern(cue);
                                 const auto row = b511_episode(copy, circuit, p, 0, false, false);
                                 if (row.explored || row.positive_writes || row.negative_writes ||
-                                    fork.state_fingerprint() != reference || !same_graph(copy.network()) ||
+                                    fork.state_fingerprint() != reference || !same_graph(copy.network(), net) ||
                                     !copy.network().validate())
                                     throw std::runtime_error("invalid static graph probe");
                                 graph << seed << ',' << group.second << ',' << inverse << ',' << arm
                                     << ',' << kind << ',' << fork.simulated_time() << ',' << net.synapse_count()
-                                    << ",1," << nonzero << ',' << events << ',' << active << ','
+                                    << ',' << matches << ',' << nonzero << ',' << events << ',' << active << ','
                                     << net.active_eligibility_count() << ',' << (cue ? 'R' : 'Q') << ','
                                     << (p.target_a ? 'A' : 'B') << ',' << row.early_a << ',' << row.early_b
                                     << ',' << row.response_a << ',' << row.response_b << ',' << row.correct << '\n';
@@ -315,6 +320,53 @@ int main(int argc, char** argv) {
                         observe("trained_membrane_zero", trained);
                         observe("static_fresh", graph_only);
                         observe("static_time_matched", time_matched);
+                        if (ablation_audit) {
+                            for (const bool reset_original : {false, true}) {
+                                for (const bool zero_grown : {false, true}) {
+                                    if (!reset_original && !zero_grown) continue;
+                                    auto edit = graph_only;
+                                    for (eve::SynapseId id = 0; id < edges.size(); ++id) {
+                                        const auto target = id < initial_edges
+                                            ? (reset_original ? initial.network().synapse(id).weight
+                                                              : edges[id].weight)
+                                            : (zero_grown ? 0 : edges[id].weight);
+                                        edit.set_experimental_synapse_weight(id, target);
+                                    }
+                                    const auto& net = edit.network();
+                                    for (eve::SynapseId id = 0; id < edges.size(); ++id) {
+                                        const auto& a = net.synapse(id);
+                                        const auto& b = edges[id];
+                                        const auto target = id < initial_edges
+                                            ? (reset_original ? initial.network().synapse(id).weight : b.weight)
+                                            : (zero_grown ? 0 : b.weight);
+                                        if (!same_definition(a, b) || a.next_incoming != b.next_incoming ||
+                                            a.next_outgoing != b.next_outgoing || a.weight != target)
+                                            throw std::runtime_error("ablation changed an unassigned field");
+                                    }
+                                    observe(reset_original
+                                        ? (zero_grown ? "reset_both" : "reset_original")
+                                        : "zero_grown", edit);
+                                }
+                            }
+                            // Separate absence control: same prefix, no added edges.
+                            for (const bool reset_original : {false, true}) {
+                                auto omitted = initial;
+                                omitted.set_structural_growth_enabled(false);
+                                omitted.set_experimental_plasticity_writes_suppressed(true);
+                                for (eve::SynapseId id = 0; id < initial_edges; ++id) {
+                                    const auto& e = edges[id];
+                                    omitted.set_experimental_synapse_weight(id,
+                                        reset_original ? initial.network().synapse(id).weight : e.weight);
+                                    omitted.set_experimental_synapse_effect(id, e.effect);
+                                    omitted.set_experimental_synapse_protection(id, e.plasticity_protected);
+                                    if (!same_definition(omitted.network().synapse(id), e))
+                                        throw std::runtime_error("omission changed original edge identity");
+                                }
+                                if (omitted.network().synapse_count() != initial_edges)
+                                    throw std::runtime_error("omission still contains grown edges");
+                                observe(reset_original ? "omit_grown_reset_original" : "omit_grown", omitted);
+                            }
+                        }
                     }
                     if (!run.network().validate()) throw std::runtime_error("invalid trained state");
                     summary << seed << ',' << group.second << ',' << inverse << ',' << arm
