@@ -71,6 +71,9 @@ struct C1Outputs {
     std::ofstream checkpoint_motor_outcome;
     std::ofstream motor_cohort;
     std::ofstream fresh_motor_screen;
+    std::ofstream fresh_baselines;
+    std::ofstream fresh_receipts;
+    std::ofstream fresh_candidates;
 
     C1Outputs(const std::filesystem::path& output,
               const std::filesystem::path& additional,
@@ -1452,6 +1455,11 @@ TrialSummary run_c1_trial(
     auto runtime = c1_runtime(neurons, seed, circuit);
     const auto contract = protection_for(neurons, circuit);
     const auto structural_baseline = runtime.network().synapse_count();
+    if (outputs.fresh_baselines.is_open() && !historical) {
+        outputs.fresh_baselines << seed << ',' << neurons << ','
+            << structural_baseline << ',' << runtime.config().firing_threshold
+            << ',' << runtime.config().plasticity_maximum_weight << '\n';
+    }
     std::uint32_t known_synapses = structural_baseline;
     std::vector<ConnectionHistory> histories;
     std::uint64_t correct = 0;
@@ -1459,6 +1467,23 @@ TrialSummary run_c1_trial(
     for (std::uint32_t episode = 0; episode < 16; ++episode) {
         const auto selected_task = c1_task_for_episode(task, episode);
         std::vector<eve::bios::PlasticityObservation> observations;
+        if (outputs.fresh_receipts.is_open() && !historical) {
+            runtime.set_modulation_receipt_observer(
+                [&](const std::uint64_t event, const std::uint64_t time,
+                    const eve::NeuronId receiver, const std::int8_t polarity,
+                    const eve::SynapseId contact) {
+                if (polarity != 1) return;
+                for (const auto id : runtime.network().incoming_synapses(receiver)) {
+                    if (id < structural_baseline) continue;
+                    const auto& edge = runtime.network().synapse(id);
+                    if (edge.weight != 1) continue;
+                    outputs.fresh_receipts << seed << ',' << episode << ','
+                        << event << ',' << time << ',' << receiver << ','
+                        << contact << ',' << id << ',' << effect_name(edge.effect)
+                        << '\n';
+                }
+            });
+        }
         runtime.set_plasticity_observer(
             [&](const eve::bios::PlasticityObservation& observation) {
                 observations.push_back(observation);
@@ -1470,6 +1495,7 @@ TrialSummary run_c1_trial(
             runtime, circuit, b511_pattern(selected_task, false, inverse),
             static_cast<std::uint8_t>((seed + episode) & 1U),
             c1_learning_enabled(task, episode));
+        runtime.set_modulation_receipt_observer({});
         correct += row.correct;
         for (eve::SynapseId id = known_synapses;
              id < runtime.network().synapse_count(); ++id) {
@@ -1523,6 +1549,19 @@ TrialSummary run_c1_trial(
         for (const auto& observation : observations) {
             const bool historical_exists = historical &&
                 *historical < runtime.network().synapse_count();
+            if (outputs.fresh_candidates.is_open() && !historical &&
+                observation.candidate >= structural_baseline &&
+                observation.modulation_polarity == 1) {
+                outputs.fresh_candidates << seed << ',' << episode << ','
+                    << observation.event_index << ',' << observation.simulated_time
+                    << ',' << observation.receiver << ',' << observation.candidate
+                    << ',' << effect_name(observation.candidate_effect) << ','
+                    << observation.eligibility_generation << ','
+                    << static_cast<int>(observation.local_polarity) << ','
+                    << observation.weight_before << ',' << observation.proposed_weight
+                    << ',' << observation.weight_after << ','
+                    << write_outcome_name(observation.write_outcome) << '\n';
+            }
             const bool prospective_growth_change = !historical &&
                 observation.candidate >= structural_baseline &&
                 observation.changed;
@@ -1802,7 +1841,9 @@ int main(int argc, char** argv) {
     const auto additional = output / "additional-probes";
     std::filesystem::create_directories(additional);
     const bool cohort_probe = argc > 7 && std::string(argv[7]) == "motor-cohort";
-    const bool fresh_screen = argc > 7 && std::string(argv[7]) == "fresh-motor-screen";
+    const bool fresh_audit = argc > 7 && std::string(argv[7]) == "fresh-modulation-audit";
+    const bool fresh_screen = fresh_audit ||
+        (argc > 7 && std::string(argv[7]) == "fresh-motor-screen");
     const bool mask_probe = argc > 7 && std::string(argv[7]) == "matched-motor-mask";
     const bool motor_probe = mask_probe || (argc > 7 && std::string(argv[7]) == "matched-motor");
     const bool checkpoint_probe = motor_probe || (argc > 7 && std::string(argv[7]) == "matched-checkpoints");
@@ -1812,6 +1853,17 @@ int main(int argc, char** argv) {
         if (!outputs.fresh_motor_screen) throw std::runtime_error("could not write C.2 fresh screen");
         outputs.fresh_motor_screen << "seed,original,target,first,first_weight,first_effect,"
             "second,second_weight,second_effect,eligible\n";
+    }
+    if (fresh_audit) {
+        outputs.fresh_baselines.open(additional / "c2-fresh-baselines.csv");
+        outputs.fresh_receipts.open(additional / "c2-fresh-w1-receipts.csv");
+        outputs.fresh_candidates.open(additional / "c2-fresh-positive-candidates.csv");
+        if (!outputs.fresh_baselines || !outputs.fresh_receipts || !outputs.fresh_candidates)
+            throw std::runtime_error("could not write C.2 modulation audit");
+        outputs.fresh_baselines << "seed,neurons,initial_edges,firing_threshold,plasticity_maximum_weight\n";
+        outputs.fresh_receipts << "seed,episode,event_index,time,receiver,contact,candidate,effect\n";
+        outputs.fresh_candidates << "seed,episode,event_index,time,receiver,candidate,effect,"
+            "generation,local_polarity,weight_before,proposed_weight,weight_after,outcome\n";
     }
     if (cohort_probe) {
         outputs.motor_cohort.open(additional / "c2-motor-cohort.csv");

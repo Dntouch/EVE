@@ -403,6 +403,10 @@ public:
     void set_subthreshold_relaxation_observer(
         SubthresholdRelaxationObserver observer);
     void set_plasticity_observer(PlasticityObserver observer);
+    using ModulationReceiptObserver = std::function<void(
+        std::uint64_t, std::uint64_t, NeuronId, std::int8_t, SynapseId)>;
+    // Observation only: called before any candidate is evaluated.
+    void set_modulation_receipt_observer(ModulationReceiptObserver observer);
     void set_experimental_plasticity_write_interceptor(
         PlasticityWriteInterceptor interceptor);
     [[nodiscard]] static MotorCausality analyze_motor_causality(
@@ -501,6 +505,7 @@ private:
     RecoveryObserver recovery_observer_;
     SubthresholdRelaxationObserver subthreshold_relaxation_observer_;
     PlasticityObserver plasticity_observer_;
+    ModulationReceiptObserver modulation_receipt_observer_;
     PlasticityWriteInterceptor plasticity_write_interceptor_;
     brainstem::MotorOutput motor_output_;
     std::vector<NeuronId> innate_reservations_;

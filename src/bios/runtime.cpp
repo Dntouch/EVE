@@ -1259,6 +1259,10 @@ void Runtime::set_subthreshold_relaxation_observer(
     subthreshold_relaxation_observer_ = std::move(observer);
 }
 
+void Runtime::set_modulation_receipt_observer(ModulationReceiptObserver observer) {
+    modulation_receipt_observer_ = std::move(observer);
+}
+
 void Runtime::set_plasticity_observer(PlasticityObserver observer) {
     plasticity_observer_ = std::move(observer);
 }
@@ -2645,6 +2649,10 @@ void Runtime::create_local_plasticity_trace(
 void Runtime::apply_local_modulation(
     const NeuronId neuron, const std::int8_t polarity,
     const SynapseId modulation_synapse) {
+    if (modulation_receipt_observer_) {
+        modulation_receipt_observer_(metrics_.processed_events, simulated_time_,
+                                     neuron, polarity, modulation_synapse);
+    }
     const auto records = network_.eligibility_records(neuron);
     std::vector<std::uint64_t> consumed;
     bool has_eligible_trace = false;
