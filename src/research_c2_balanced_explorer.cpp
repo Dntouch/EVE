@@ -5,11 +5,13 @@
 #undef EVE_RESEARCH_STAGE_C1_EMBEDDED
 
 int main(int argc, char** argv) {
+    const bool graph_audit = argc == 3 && std::string(argv[2]) == "--graph-audit";
     const bool membrane_audit = argc == 3 && std::string(argv[2]) == "--membrane-audit";
     const bool idle_audit = membrane_audit ||
         (argc == 3 && std::string(argv[2]) == "--idle-audit");
-    if (argc != 2 && !idle_audit)
-        throw std::invalid_argument("usage: <output directory> [--idle-audit | --membrane-audit]");
+    if (argc != 2 && !idle_audit && !graph_audit)
+        throw std::invalid_argument(
+            "usage: <output directory> [--idle-audit | --membrane-audit | --graph-audit]");
     const std::filesystem::path dir(argv[1]);
     std::filesystem::create_directories(dir);
     std::ofstream train(dir / "training.csv"), probe(dir / "probes.csv"),
@@ -31,6 +33,14 @@ int main(int argc, char** argv) {
         membrane << "seed,task,inverse,arm,idle_ticks,intervention,residuals_before,"
             "residuals_after,fingerprint_matches_base,cue,target,early_a,early_b,"
             "response_a,response_b,correct\n";
+    }
+    std::ofstream graph;
+    if (graph_audit) {
+        graph.open(dir / "graph-probes.csv");
+        if (!graph) throw std::runtime_error("cannot open graph report");
+        graph << "seed,task,inverse,arm,intervention,time,synapses,static_graph_matches,"
+            "membrane_nonzero,local_events,synapses_active,active_eligibility,"
+            "cue,target,early_a,early_b,response_a,response_b,correct\n";
     }
     train << "seed,task,inverse,arm,episode,cue,target,assigned_explorer,explored,"
         "early_a,early_b,response_a,response_b,exploration_a,exploration_b,correct,feedback\n";
@@ -201,6 +211,111 @@ int main(int argc, char** argv) {
                         if (ep == 7 || ep == 15) measure(ep + 1);
                     }
                     if (idle_audit) measure_idle();
+                    if (graph_audit) {
+                        auto trained = run;
+                        trained.set_structural_growth_enabled(false);
+                        trained.set_experimental_plasticity_writes_suppressed(true);
+                        const auto& original = trained.network();
+                        const auto& edges = original.synapses();
+                        const auto same_definition = [](const eve::neural::Synapse& a,
+                                                        const eve::neural::Synapse& b) {
+                            return a.sender == b.sender && a.receiver == b.receiver &&
+                                a.effect == b.effect && a.plasticity_protected == b.plasticity_protected;
+                        };
+                        const auto same_graph = [&](const eve::neural::Network& net) {
+                            if (net.width() != original.width() || net.height() != original.height() ||
+                                net.depth() != original.depth() || net.neuron_count() != original.neuron_count() ||
+                                net.synapse_count() != original.synapse_count()) return false;
+                            for (eve::NeuronId id = 0; id < net.neuron_count(); ++id) {
+                                const auto& a = net.neuron(id);
+                                const auto& b = original.neuron(id);
+                                if (a.firing_threshold != b.firing_threshold ||
+                                    a.first_incoming != b.first_incoming || a.first_outgoing != b.first_outgoing ||
+                                    a.incoming_count != b.incoming_count || a.outgoing_count != b.outgoing_count)
+                                    return false;
+                            }
+                            for (eve::SynapseId id = 0; id < net.synapse_count(); ++id) {
+                                const auto& a = net.synapse(id);
+                                const auto& b = original.synapse(id);
+                                if (!same_definition(a, b) || a.next_incoming != b.next_incoming ||
+                                    a.next_outgoing != b.next_outgoing || a.weight != b.weight) return false;
+                            }
+                            return true;
+                        };
+
+                        // Route A: production save/load preserves the whole trained state.
+                        const auto checkpoint = dir / ("full-" + std::to_string(seed) + "-" + arm + ".bin");
+                        trained.save(checkpoint.string());
+                        auto roundtrip = eve::bios::Runtime::load(checkpoint.string());
+                        std::filesystem::remove(checkpoint);
+                        if (roundtrip.state_fingerprint() != trained.state_fingerprint() ||
+                            !same_graph(roundtrip.network()))
+                            throw std::runtime_error("invalid full checkpoint round-trip");
+
+                        // Route B: reconstruct only ordered static fields from the live graph.
+                        B511Circuit fresh_circuit;
+                        auto graph_only = c1_runtime(32, seed, fresh_circuit);
+                        if (graph_only.network().synapse_count() != initial_edges ||
+                            fresh_circuit.elements != circuit.elements ||
+                            fresh_circuit.base.motors != circuit.base.motors)
+                            throw std::runtime_error("fresh circuit mismatch");
+                        graph_only.set_structural_growth_enabled(false);
+                        graph_only.set_experimental_plasticity_writes_suppressed(true);
+                        for (eve::SynapseId id = 0; id < edges.size(); ++id) {
+                            const auto& edge = edges[id];
+                            if (id < initial_edges) {
+                                auto base_edge = graph_only.network().synapse(id);
+                                if (base_edge.sender != edge.sender || base_edge.receiver != edge.receiver)
+                                    throw std::runtime_error("trained scaffold no longer matches prefix");
+                                graph_only.set_experimental_synapse_weight(id, edge.weight);
+                                graph_only.set_experimental_synapse_effect(id, edge.effect);
+                                graph_only.set_experimental_synapse_protection(id, edge.plasticity_protected);
+                            } else if (graph_only.add_experimental_synapse(edge.sender, edge.receiver,
+                                           edge.weight, edge.plasticity_protected, edge.effect) != id) {
+                                throw std::runtime_error("learned edge ID/order mismatch");
+                            }
+                        }
+                        if (!same_graph(graph_only.network()) || !graph_only.network().validate())
+                            throw std::runtime_error("rebuilt static fields differ");
+                        auto time_matched = graph_only;
+                        if (time_matched.advance_time_to(trained.simulated_time()) != 0)
+                            throw std::runtime_error("unexpected pending work in fresh runtime");
+
+                        const auto observe = [&](const std::string& kind, eve::bios::Runtime fork) {
+                            if (!same_graph(fork.network())) throw std::runtime_error("probe graph differs");
+                            const auto& net = fork.network();
+                            std::size_t nonzero = 0, events = 0, active = 0;
+                            for (eve::NeuronId id = 0; id < net.neuron_count(); ++id) {
+                                nonzero += net.neuron(id).membrane_potential != 0;
+                                events += net.local_event_memory(id).size();
+                            }
+                            for (const auto& edge : net.synapses()) active += edge.activity_count != 0;
+                            const auto reference = fork.state_fingerprint();
+                            for (std::uint32_t cue = 0; cue < 2; ++cue) {
+                                auto copy = fork;
+                                const auto p = pattern(cue);
+                                const auto row = b511_episode(copy, circuit, p, 0, false, false);
+                                if (row.explored || row.positive_writes || row.negative_writes ||
+                                    fork.state_fingerprint() != reference || !same_graph(copy.network()) ||
+                                    !copy.network().validate())
+                                    throw std::runtime_error("invalid static graph probe");
+                                graph << seed << ',' << group.second << ',' << inverse << ',' << arm
+                                    << ',' << kind << ',' << fork.simulated_time() << ',' << net.synapse_count()
+                                    << ",1," << nonzero << ',' << events << ',' << active << ','
+                                    << net.active_eligibility_count() << ',' << (cue ? 'R' : 'Q') << ','
+                                    << (p.target_a ? 'A' : 'B') << ',' << row.early_a << ',' << row.early_b
+                                    << ',' << row.response_a << ',' << row.response_b << ',' << row.correct << '\n';
+                            }
+                        };
+                        observe("trained", trained);
+                        observe("full_roundtrip", roundtrip);
+                        for (eve::NeuronId id = 0; id < original.neuron_count(); ++id)
+                            if (trained.network().neuron(id).membrane_potential != 0)
+                                trained.set_experimental_neuron_membrane(id, 0);
+                        observe("trained_membrane_zero", trained);
+                        observe("static_fresh", graph_only);
+                        observe("static_time_matched", time_matched);
+                    }
                     if (!run.network().validate()) throw std::runtime_error("invalid trained state");
                     summary << seed << ',' << group.second << ',' << inverse << ',' << arm
                         << ',' << run.network().synapse_count() - initial_edges << ','
