@@ -166,3 +166,6 @@ target_link_libraries(eve_research_c2_early_motor_inlet PRIVATE eve_core)
 
 add_executable(eve_research_c2_early_cross_relay src/research_c2_early_cross_relay.cpp)
 target_link_libraries(eve_research_c2_early_cross_relay PRIVATE eve_core)
+
+add_executable(eve_research_c2_balanced_explorer src/research_c2_balanced_explorer.cpp)
+target_link_libraries(eve_research_c2_balanced_explorer PRIVATE eve_core)
