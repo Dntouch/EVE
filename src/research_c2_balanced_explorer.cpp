@@ -5,9 +5,11 @@
 #undef EVE_RESEARCH_STAGE_C1_EMBEDDED
 
 int main(int argc, char** argv) {
-    const bool idle_audit = argc == 3 && std::string(argv[2]) == "--idle-audit";
+    const bool membrane_audit = argc == 3 && std::string(argv[2]) == "--membrane-audit";
+    const bool idle_audit = membrane_audit ||
+        (argc == 3 && std::string(argv[2]) == "--idle-audit");
     if (argc != 2 && !idle_audit)
-        throw std::invalid_argument("usage: <output directory> [--idle-audit]");
+        throw std::invalid_argument("usage: <output directory> [--idle-audit | --membrane-audit]");
     const std::filesystem::path dir(argv[1]);
     std::filesystem::create_directories(dir);
     std::ofstream train(dir / "training.csv"), probe(dir / "probes.csv"),
@@ -21,6 +23,14 @@ int main(int argc, char** argv) {
             "membrane_nonzero,refractory_nonzero,active_eligibility,context_traces,"
             "local_events,active_synapses,persistent_match,cue,target,"
             "early_a,early_b,response_a,response_b,correct\n";
+    }
+    std::ofstream membrane;
+    if (membrane_audit) {
+        membrane.open(dir / "membrane-probes.csv");
+        if (!membrane) throw std::runtime_error("cannot open membrane report");
+        membrane << "seed,task,inverse,arm,idle_ticks,intervention,residuals_before,"
+            "residuals_after,fingerprint_matches_base,cue,target,early_a,early_b,"
+            "response_a,response_b,correct\n";
     }
     train << "seed,task,inverse,arm,episode,cue,target,assigned_explorer,explored,"
         "early_a,early_b,response_a,response_b,exploration_a,exploration_b,correct,feedback\n";
@@ -102,6 +112,53 @@ int main(int argc, char** argv) {
                             }
                             for (const auto& e : edges) active += e.activity_count != 0;
                             const auto fork_state = waited.state_fingerprint();
+                            if (membrane_audit && (delay == 0 || delay == 256)) {
+                                std::vector<std::pair<eve::NeuronId, std::int64_t>> potentials;
+                                for (eve::NeuronId id = 0; id < n.neuron_count(); ++id) {
+                                    const auto val = n.neuron(id).membrane_potential;
+                                    if (val != 0) potentials.emplace_back(id, val);
+                                }
+                                std::ostringstream residuals;
+                                for (const auto& entry : potentials) {
+                                    if (residuals.tellp() > 0) residuals << ';';
+                                    residuals << entry.first << ':' << entry.second;
+                                }
+                                for (const std::string intervention : {"baseline", "sham", "clear", "restore"}) {
+                                    auto altered = waited;
+                                    if (intervention != "baseline") {
+                                        for (const auto& [id, value] : potentials)
+                                            altered.set_experimental_neuron_membrane(
+                                                id, intervention == "sham" ? value : 0);
+                                    }
+                                    if (intervention == "restore") {
+                                        for (const auto& [id, value] : potentials)
+                                            altered.set_experimental_neuron_membrane(id, value);
+                                    }
+                                    const auto altered_state = altered.state_fingerprint();
+                                    const auto same = altered_state == fork_state;
+                                    if (same != (intervention != "clear" || potentials.empty()))
+                                        throw std::runtime_error("unexpected probe fingerprint");
+                                    for (std::uint32_t cue = 0; cue < 2; ++cue) {
+                                        auto copy = altered;
+                                        const auto p = pattern(cue);
+                                        const auto row = b511_episode(copy, circuit, p, 0, false, false);
+                                        if (row.explored || row.positive_writes || row.negative_writes ||
+                                            run.state_fingerprint() != reference ||
+                                            waited.state_fingerprint() != fork_state ||
+                                            altered.state_fingerprint() != altered_state ||
+                                            copy.network().synapse_count() != n.synapse_count() ||
+                                            !copy.network().validate())
+                                            throw std::runtime_error("invalid isolated membrane probe");
+                                        membrane << seed << ',' << group.second << ',' << inverse << ',' << arm
+                                            << ',' << delay << ',' << intervention << ',' << residuals.str()
+                                            << ',' << (intervention == "clear" ? "" : residuals.str())
+                                            << ',' << same << ',' << (cue ? 'R' : 'Q') << ','
+                                            << (p.target_a ? 'A' : 'B') << ',' << row.early_a << ','
+                                            << row.early_b << ',' << row.response_a << ',' << row.response_b
+                                            << ',' << row.correct << '\n';
+                                    }
+                                }
+                            }
                             for (std::uint32_t cue = 0; cue < 2; ++cue) {
                                 auto copy = waited;
                                 const auto p = pattern(cue);
