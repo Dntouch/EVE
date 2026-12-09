@@ -1,0 +1,28 @@
+intervention,order,state,cue,archive_correct,balanced_correct,gains,losses
+natural,QR,membrane_zero,Q,0,51,51,0
+natural,QR,membrane_zero,R,32,40,17,9
+natural,QR,native,Q,0,40,40,0
+natural,QR,native,R,32,32,15,15
+natural,RQ,membrane_zero,Q,32,47,22,7
+natural,RQ,membrane_zero,R,32,23,13,22
+natural,RQ,native,Q,0,39,39,0
+natural,RQ,native,R,0,37,37,0
+freeze,QR,membrane_zero,Q,32,28,14,18
+freeze,QR,membrane_zero,R,0,29,29,0
+freeze,QR,native,Q,32,19,8,21
+freeze,QR,native,R,0,18,18,0
+freeze,RQ,membrane_zero,Q,32,28,14,18
+freeze,RQ,membrane_zero,R,0,29,29,0
+freeze,RQ,native,Q,32,28,14,18
+freeze,RQ,native,R,0,29,29,0
+no_feedback,QR,membrane_zero,Q,32,28,14,18
+no_feedback,QR,membrane_zero,R,0,29,29,0
+no_feedback,QR,native,Q,32,19,8,21
+no_feedback,QR,native,R,0,18,18,0
+no_feedback,RQ,membrane_zero,Q,32,28,14,18
+no_feedback,RQ,membrane_zero,R,0,29,29,0
+no_feedback,RQ,native,Q,32,28,14,18
+no_feedback,RQ,native,R,0,29,29,0
+# natural positive, negative, suppressed writes: 552 318 0
+# freeze positive, negative, suppressed writes: 0 0 953
+# no_feedback positive, negative, suppressed writes: 0 0 0

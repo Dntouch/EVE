@@ -172,3 +172,6 @@ target_link_libraries(eve_research_c2_balanced_explorer PRIVATE eve_core)
 
 add_executable(eve_research_c2_growth_training src/research_c2_growth_training.cpp)
 target_link_libraries(eve_research_c2_growth_training PRIVATE eve_core)
+
+add_executable(eve_research_c2_final_pair src/research_c2_final_pair.cpp)
+target_link_libraries(eve_research_c2_final_pair PRIVATE eve_core)
