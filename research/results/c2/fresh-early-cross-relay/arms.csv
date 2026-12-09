@@ -1,0 +1,4 @@
+arm,early_a,early_b,response_a,response_b,explored,exploration_a,exploration_b,correct,feedback,weight_before_p,weight_before_q,weight_after_q,weight_at_end,trace_matches_natural,state_matches_natural
+natural,1,1,1,1,0,0,0,0,-1,1,1,1,0,1,1
+sham,1,1,1,1,0,0,0,0,-1,1,1,1,0,1,1
+mask_phase0,1,0,0,0,1,1,1,0,-1,0,1,1,0,0,0
